@@ -134,6 +134,8 @@ h1, h2, h3, h4 {
   transition: background 0.2s ease !important;
 }
 .nav-cta:hover { background: var(--green-dark); }
+.main-nav a.nav-game { color: var(--gold); }
+.main-nav a.nav-game:hover { color: #ffd84d; }
 .nav-toggle {
   display: none;
   flex-direction: column;

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>WAS 3D — Play the Match | We Are Soccer Network</title>
+  <meta name="description" content="Play WAS 3D: the We Are Soccer Network 3D soccer game. Live matches vs the CPU in a packed night stadium.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/game.css">
+</head>
+<body>
+
+  <!-- 3D canvas mount -->
+  <div id="gameMount"></div>
+
+  <!-- ============ HUD ============ -->
+  <div id="hud" class="hidden">
+    <div class="scoreboard">
+      <div class="team-badge was">WAS</div>
+      <div class="score-main"><span id="scoreWAS">0</span><span class="score-sep">–</span><span id="scoreOPP">0</span></div>
+      <div class="team-badge opp" id="oppBadge">DET</div>
+      <div class="clock"><span id="matchClock">1'</span></div>
+      <div class="possession" id="possessionLabel">Kick off</div>
+    </div>
+
+    <div class="hud-buttons">
+      <button id="muteBtn" class="hud-btn" title="Sound on/off" aria-label="Toggle sound">🔊</button>
+      <button id="pauseBtn" class="hud-btn" title="Pause (P)" aria-label="Pause game">⏸</button>
+    </div>
+
+    <canvas id="radar" width="180" height="118" aria-hidden="true"></canvas>
+
+    <div class="meters">
+      <div class="meter">
+        <label>Sprint</label>
+        <div class="bar"><div id="staminaBar" class="fill stamina"></div></div>
+      </div>
+      <div class="meter" id="shotMeter" style="visibility:hidden">
+        <label>Shot power</label>
+        <div class="bar"><div id="shotBar" class="fill shot"></div></div>
+      </div>
+    </div>
+
+    <div class="controls-hint" id="controlsHint">
+      <span><b>WASD / ↑↓←→</b> Move</span>
+      <span><b>Shift</b> Sprint</span>
+      <span><b>Hold SPACE</b> Shoot</span>
+      <span><b>K</b> Pass / Tackle</span>
+      <span><b>Q</b> Switch player</span>
+      <span><b>P</b> Pause</span>
+    </div>
+  </div>
+
+  <!-- Announcement banner -->
+  <div id="announce" class="hidden">
+    <div id="announceTitle">GOAL!</div>
+    <div id="announceSub"></div>
+  </div>
+
+  <!-- ============ Touch controls ============ -->
+  <div id="touchControls" class="hidden">
+    <div id="joystickZone">
+      <div id="joystickBase"><div id="joystickStick"></div></div>
+    </div>
+    <div class="touch-buttons">
+      <button class="touch-btn small" id="btnSwitch" aria-label="Switch player">⇄</button>
+      <button class="touch-btn" id="btnSprint" aria-label="Sprint">⚡</button>
+      <button class="touch-btn pass" id="btnPass" aria-label="Pass or tackle">PASS</button>
+      <button class="touch-btn shoot" id="btnShoot" aria-label="Shoot">SHOT</button>
+    </div>
+  </div>
+
+  <!-- ============ Main menu ============ -->
+  <div id="menu" class="overlay">
+    <div class="menu-card">
+      <p class="menu-eyebrow">⚽ Est. 2021 · Novi, Michigan</p>
+      <h1>WAS <span>3D</span></h1>
+      <p class="menu-tagline">Your place for everything soccer — now playable!</p>
+      <p class="menu-desc">Jump into a live 3D match under the lights. Dribble past defenders, pick your pass, and bury it top corner. WAS (green) vs the CPU in a packed night stadium.</p>
+
+      <div class="menu-group">
+        <h3>Match length</h3>
+        <div class="option-row" id="durationRow">
+          <button class="opt" data-value="60">1 min</button>
+          <button class="opt selected" data-value="120">2 min</button>
+          <button class="opt" data-value="180">3 min</button>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <h3>Difficulty</h3>
+        <div class="option-row" id="difficultyRow">
+          <button class="opt" data-value="0">Amateur</button>
+          <button class="opt selected" data-value="1">Pro</button>
+          <button class="opt" data-value="2">Legend</button>
+        </div>
+      </div>
+
+      <div class="menu-group">
+        <h3>Opponent</h3>
+        <div class="option-row" id="opponentRow">
+          <button class="opt selected" data-value="0">Detroit Reds</button>
+          <button class="opt" data-value="1">Michigan Blues</button>
+          <button class="opt" data-value="2">Golden Stars</button>
+        </div>
+      </div>
+
+      <button id="startBtn" class="btn-play">▶ Kick Off</button>
+
+      <div class="menu-controls">
+        <div><kbd>W A S D</kbd> Move</div>
+        <div><kbd>Shift</kbd> Sprint</div>
+        <div><kbd>Hold Space</kbd> Charge shot</div>
+        <div><kbd>K</kbd> Pass / Tackle</div>
+        <div><kbd>Q</kbd> Switch</div>
+        <div><kbd>P</kbd> Pause</div>
+      </div>
+      <p class="menu-note">On mobile: left thumbstick + on-screen buttons.</p>
+      <a class="back-link" href="index.html">← Back to wearesoccernetwork.com</a>
+    </div>
+  </div>
+
+  <!-- ============ Pause menu ============ -->
+  <div id="pauseMenu" class="overlay hidden">
+    <div class="menu-card small-card">
+      <h2>Paused</h2>
+      <button id="resumeBtn" class="btn-play">▶ Resume</button>
+      <button id="restartBtn" class="btn-secondary">Restart match</button>
+      <button id="quitBtn" class="btn-secondary">Quit to menu</button>
+    </div>
+  </div>
+
+  <!-- ============ Full time ============ -->
+  <div id="endMenu" class="overlay hidden">
+    <div class="menu-card">
+      <p class="menu-eyebrow" id="endEyebrow">Full time</p>
+      <h2 id="endTitle">Victory!</h2>
+      <div class="final-score">
+        <div class="final-team"><span class="final-badge was">WAS</span><strong id="finalWAS">0</strong></div>
+        <span class="final-sep">–</span>
+        <div class="final-team"><strong id="finalOPP">0</strong><span class="final-badge opp" id="finalOppBadge">RYU</span></div>
+      </div>
+      <div class="stats-grid">
+        <div><strong id="statShots">0</strong><span>Shots (you)</span></div>
+        <div><strong id="statPossession">50%</strong><span>Possession</span></div>
+        <div><strong id="statGoals">0</strong><span>Your goals</span></div>
+      </div>
+      <button id="againBtn" class="btn-play">▶ Play again</button>
+      <button id="menuBtn" class="btn-secondary">Back to menu</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+  <script type="module" src="assets/game.js"></script>
+</body>
+</html>
