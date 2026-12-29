@@ -54,7 +54,7 @@ const FORMATS = {
 // ---------- Game state ----------
 const G = {
   mode: "menu", // menu | playing | paused | goal | ended
-  duration: 120, difficulty: 1, opponent: 0, format: 2, camMode: "fp",
+  duration: 120, difficulty: 1, opponent: 0, format: 2, camMode: "fp", playMode: "match", training: false, juggles: 0,
   elapsed: 0, scores: [0, 0], shots: [0, 0],
   possTime: [0, 0], goalT: 0, concedTeam: 0, celebrateTeam: -1,
   switchT: 0, charge: 0, charging: false, stamina: 100,
@@ -181,6 +181,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 $("gameMount").appendChild(renderer.domElement);
+renderer.xr.enabled = true;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87cdea);
@@ -189,7 +190,9 @@ scene.fog = new THREE.Fog(0xbfe6f7, 85, 215);
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 400);
 camera.rotation.order = "YXZ";
 camera.position.set(0, 22, 38);
-scene.add(camera);
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
 const camLook = V3(0, 0, 0);
 const camPosSmooth = V3(0, 22, 38);
 const camLookSmooth = V3(0, 0, 0);
@@ -688,6 +691,7 @@ const fpSockMat = new THREE.MeshStandardMaterial({ color: 0x16c24d, roughness: 0
 const fpShortsMat = new THREE.MeshStandardMaterial({ color: 0x0b0f0c, roughness: 0.9 });
 const fpBootMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.35 });
 const fpGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.4 });
+const fpSkinMat = new THREE.MeshStandardMaterial({ color: 0xe0ac84, roughness: 0.75 });
 function makeFPLeg(x) {
   const pivot = new THREE.Group();
   const shorts = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.155, 0.24, 10), fpShortsMat);
@@ -706,6 +710,24 @@ function makeFPLeg(x) {
   fpLegs.add(pivot);
   return pivot;
 }
+function makeFPArm(x) {
+  const pivot = new THREE.Group();
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.115, 0.30, 10), fpSockMat);
+  sleeve.position.y = -0.13;
+  pivot.add(sleeve);
+  const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.42, 10), fpSkinMat);
+  fore.position.y = -0.45;
+  pivot.add(fore);
+  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), fpSkinMat);
+  hand.position.y = -0.70;
+  pivot.add(hand);
+  pivot.position.set(x, -0.28, -0.28);
+  pivot.rotation.z = x < 0 ? 0.18 : -0.18;
+  fpLegs.add(pivot);
+  return pivot;
+}
+const fpArmL = makeFPArm(-0.62);
+const fpArmR = makeFPArm(0.62);
 const fpLegL = makeFPLeg(-0.30);
 const fpLegR = makeFPLeg(0.30);
 fpLegs.visible = false;
@@ -731,6 +753,8 @@ function updateFPLegs(dt) {
   const sn = Math.sin(bobPhase);
   fpLegL.rotation.x = sn * 0.62 * amp - 0.03;
   fpLegR.rotation.x = -sn * 0.62 * amp + 0.03 + kickSwing;
+  fpArmL.rotation.x = -sn * 0.5 * amp + 0.12;
+  fpArmR.rotation.x = sn * 0.5 * amp + 0.12 - kickSwing * 0.35;
   fpLegs.position.y = (G.mode === "goal" && G.celebrateTeam === 0)
     ? Math.abs(Math.sin(bobPhase * 2)) * 0.12 : 0;
 }
@@ -743,6 +767,33 @@ ball.mesh = new THREE.Mesh(
 ball.mesh.castShadow = true;
 ball.mesh.position.copy(ball.pos);
 scene.add(ball.mesh);
+
+// ---------- Training targets (ring the far goal) ----------
+const targetGroup = new THREE.Group();
+const targetCenters = [
+  V3(FIELD_X - 0.1, 1.5, -2.05),
+  V3(FIELD_X - 0.1, 1.5, 2.05),
+  V3(FIELD_X - 0.1, 1.85, 0),
+];
+const targetCols = [0xf5c518, 0x22c55e, 0xd92038];
+targetCenters.forEach((c, i) => {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.78, 0.07, 10, 28),
+    new THREE.MeshBasicMaterial({ color: targetCols[i] })
+  );
+  ring.position.copy(c);
+  ring.rotation.y = Math.PI / 2;
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.72, 24),
+    new THREE.MeshBasicMaterial({ color: targetCols[i], transparent: true, opacity: 0.16, side: THREE.DoubleSide })
+  );
+  disc.position.copy(c);
+  disc.rotation.y = -Math.PI / 2;
+  targetGroup.add(ring);
+  targetGroup.add(disc);
+});
+targetGroup.visible = false;
+scene.add(targetGroup);
 
 // ---------- Confetti ----------
 const CONF_N = 320;
@@ -1044,6 +1095,18 @@ function userTackle() {
 
 function userAction() { // pass button / K key
   if (G.mode !== "playing" || !youP) return;
+  // keepy-uppy: pop an airborne ball back up with your foot
+  if (ballNearYou(2.4) && ball.pos.y > 0.85 && !userControl && !ball.owner) {
+    const dir = G.camMode === "broadcast" ? facingVec(youP) : camDirVec();
+    ball.vel.set(youP.vel.x * 0.6 + dir.x * 2.2, 5.2, youP.vel.z * 0.6 + dir.z * 2.2);
+    ball.lastTouch = 0;
+    G.juggles = (G.juggles || 0) + 1;
+    triggerKick(0.7);
+    Snd.kick(0.5);
+    say(`Keepy-uppy x${G.juggles}! ⚽`);
+    return;
+  }
+  G.juggles = 0;
   if (ballNearYou(2.6)) userPass();
   else userTackle();
 }
@@ -1169,6 +1232,7 @@ const keys = new Set();
 const inputVec = V3();
 const joy = { x: 0, z: 0 };
 let touchSprint = false;
+let xrSprint = false;
 let shootHeld = false;
 
 window.addEventListener("keydown", (e) => {
@@ -1207,11 +1271,31 @@ function refreshInput() {
     const rx = -fz, rz = fx;
     inputVec.set(fx * fwd + rx * str, 0, fz * fwd + rz * str);
   }
+  // WebXR thumbstick locomotion (relative to headset view)
+  xrSprint = false;
+  if (renderer.xr.isPresenting) {
+    const session = renderer.xr.getSession();
+    if (session) {
+      for (const src of session.inputSources) {
+        const gp = src.gamepad;
+        if (!gp || gp.axes.length < 4) continue;
+        const ax = gp.axes[2] || 0, ay = gp.axes[3] || 0;
+        if (Math.abs(ax) > 0.12 || Math.abs(ay) > 0.12) {
+          camera.getWorldDirection(tmpV);
+          tmpV.y = 0;
+          if (tmpV.lengthSq() > 0.001) tmpV.normalize();
+          const rx = -tmpV.z, rz = tmpV.x;
+          inputVec.set(tmpV.x * -ay + rx * ax, 0, tmpV.z * -ay + rz * ax);
+          if (Math.hypot(ax, ay) > 0.92) xrSprint = true;
+        }
+      }
+    }
+  }
   const len = inputVec.length();
   if (len > 1) inputVec.multiplyScalar(1 / len);
 }
 function sprintWanted() {
-  return keys.has("ShiftLeft") || keys.has("ShiftRight") || touchSprint;
+  return keys.has("ShiftLeft") || keys.has("ShiftRight") || touchSprint || xrSprint;
 }
 
 function startShootHold() {
@@ -1298,9 +1382,9 @@ window.addEventListener("pointermove", (e) => {
   if (e.pointerId !== lookPointerId) return;
   const dx = e.clientX - lastLook.x, dy = e.clientY - lastLook.y;
   lastLook.x = e.clientX; lastLook.y = e.clientY;
-  camYaw += dx * 0.0038;
+  camYaw += dx * (isTouch ? 0.0052 : 0.0038);
   camPitch = clamp(camPitch - dy * 0.0032, -1.05, 0.5);
-  manualLookT = isTouch ? 0.65 : 1.1;
+  manualLookT = isTouch ? 0.35 : 1.1;
 });
 function lookEnd(e) { if (e.pointerId === lookPointerId) lookPointerId = null; }
 window.addEventListener("pointerup", lookEnd);
@@ -1312,7 +1396,7 @@ function updateLook(dt) {
   let manual = false;
   if (keys.has("ArrowLeft") || keys.has("KeyQ")) { camYaw -= 2.35 * dt; manual = true; }
   if (keys.has("ArrowRight") || keys.has("KeyE")) { camYaw += 2.35 * dt; manual = true; }
-  if (manual) manualLookT = isTouch ? 0.65 : 1.1;
+  if (manual) manualLookT = isTouch ? 0.35 : 1.1;
   else manualLookT -= dt;
   // gentle auto-align while running forward so the view stays readable
   if (manualLookT <= 0 && youP && inputVec.lengthSq() > 0.04) {
@@ -1351,7 +1435,8 @@ function updateScoreboard() {
 }
 function setPossessionLabel() {
   let txt;
-  if (userControl) txt = "⭐ You have the ball";
+  if (G.training) txt = `🎯 ${G.trainScore || 0} pts · ${G.trainHits || 0} hits`;
+  else if (userControl) txt = "⭐ You have the ball";
   else if (ball.owner) txt = ball.owner.team === 0 ? "WAS have the ball" : `${OPPONENTS[G.opponent].short} have the ball`;
   else txt = "Loose ball";
   if (txt !== G.lastPossLabel) {
@@ -1391,7 +1476,137 @@ function kickoff(teamWithBall) {
   }
   snapCamera();
 }
+function respawnTrainingBall() {
+  if (!youP) return;
+  youP.pos.set(rand(6, 12), 0, rand(-4, 4));
+  youP.vel.set(0, 0, 0);
+  camYaw = Math.atan2(0 - youP.pos.z, FIELD_X - youP.pos.x);
+  camPitch = -0.5;
+  manualLookT = 0; bobPhase = 0;
+  youP.facing = camYaw;
+  ball.owner = null; ball.ignore = null; ball.ignoreT = 0;
+  userControl = false;
+  youP.contest = 0;
+  youP.protectT = 1;
+  ball.pos.set(youP.pos.x + Math.cos(camYaw) * 1.15, BALL_R, youP.pos.z + Math.sin(camYaw) * 1.15);
+  ball.vel.set(Math.cos(camYaw) * 1.2, 0, Math.sin(camYaw) * 1.2);
+  ball.lastTouch = 0;
+  snapCamera();
+  setPossessionLabel();
+}
+
+function startTraining() {
+  Snd.init();
+  G.training = true;
+  G.scores = [0, 0]; G.shots = [0, 0]; G.possTime = [0, 0];
+  G.elapsed = 0; G.stamina = 100; G.lastMinute = -1;
+  G.celebrateTeam = -1; G.juggles = 0;
+  G.trainT = G.duration;
+  G.trainScore = 0; G.trainHits = 0; G.trainBullseyes = 0;
+  G.trainRespawnT = 0; G.trainIdleT = 0; G.lastTrainSec = -1;
+  targetGroup.visible = true;
+  for (const ply of players) {
+    ply.mesh.grp.visible = ply === youP;
+    ply.pos.copy(ply.home);
+    ply.vel.set(0, 0, 0);
+    ply.facing = ply.dir > 0 ? 0 : Math.PI;
+    ply.tackleCd = 0; ply.kickCd = 0; ply.lungeT = 0; ply.contest = 0; ply.protectT = 0;
+  }
+  ball.owner = null; ball.ignore = null; ball.ignoreT = 0;
+  ball.pos.set(0, BALL_R, 0); ball.vel.set(0, 0, 0);
+  G.mode = "playing";
+  $("menu").classList.add("hidden");
+  $("pauseMenu").classList.add("hidden");
+  $("endMenu").classList.add("hidden");
+  $("hud").classList.remove("hidden");
+  if (isTouch) { $("touchControls").classList.remove("hidden"); tryFullscreen(); }
+  respawnTrainingBall();
+  updateScoreboard();
+  updateCamButtons();
+  announce("TARGET PRACTICE", "Hit the rings in the far goal! 🎯", 2200);
+  Snd.whistle(1);
+  setPossessionLabel();
+}
+
+function updateTraining(dt) {
+  G.trainT -= dt;
+  const secs = Math.max(0, Math.ceil(G.trainT));
+  if (secs !== G.lastTrainSec) {
+    G.lastTrainSec = secs;
+    $("matchClock").textContent = secs + "s";
+  }
+  if (G.trainT <= 0) { endTraining(); return; }
+  if (G.trainRespawnT > 0) {
+    G.trainRespawnT -= dt;
+    if (G.trainRespawnT <= 0) respawnTrainingBall();
+    return;
+  }
+  if (ball.pos.x > FIELD_X - 0.4 && Math.abs(ball.pos.z) < GOAL_HALF && ball.pos.y < GOAL_H) {
+    let best = 1e9;
+    for (const c of targetCenters) best = Math.min(best, ball.pos.distanceTo(c));
+    if (best < 1.05) {
+      const bullseye = best < 0.55;
+      const pts = bullseye ? 3 : 1;
+      G.trainScore += pts;
+      G.trainHits++;
+      if (bullseye) G.trainBullseyes++;
+      G.scores[0] = G.trainScore;
+      updateScoreboard();
+      spawnConfetti(ball.pos.clone());
+      Snd.horn();
+      Snd.cheer();
+      if (navigator.vibrate) { try { navigator.vibrate(50); } catch (e) { /* noop */ } }
+      say(bullseye ? "BULLSEYE! 🎯🎯🎯" : "Target hit! 🎯 +1");
+    }
+    ball.vel.multiplyScalar(0.15);
+    G.trainRespawnT = 1.1;
+    setPossessionLabel();
+    return;
+  }
+  if (Math.abs(ball.pos.x) > FIELD_X + 1 || Math.abs(ball.pos.z) > FIELD_Z + 1) {
+    G.trainRespawnT = 0.9;
+    return;
+  }
+  if (!ballNearYou(2.6) && ball.vel.length() < 0.6) {
+    G.trainIdleT += dt;
+    if (G.trainIdleT > 1.6) { G.trainRespawnT = 0.4; G.trainIdleT = 0; }
+  } else {
+    G.trainIdleT = 0;
+  }
+}
+
+function endTraining() {
+  G.mode = "ended";
+  G.training = false;
+  targetGroup.visible = false;
+  for (const ply of players) ply.mesh.grp.visible = true;
+  Snd.whistle(3, true);
+  Snd.cheer();
+  const opp = OPPONENTS[G.opponent];
+  $("endEyebrow").textContent = "Target practice";
+  $("endTitle").textContent = G.trainScore >= 15 ? "Sniper! 🎯" : G.trainScore >= 8 ? "Sharp shooting! 🎯" : "Training complete";
+  $("finalWAS").textContent = G.trainScore;
+  $("finalOPP").textContent = 0;
+  const fb = $("finalOppBadge");
+  fb.textContent = opp.short;
+  fb.className = "final-badge opp " + opp.badge;
+  $("statShots").textContent = G.trainHits;
+  $("statShotsLabel").textContent = "Target hits";
+  $("statPossession").textContent = G.trainScore + " pts";
+  $("statPossessionLabel").textContent = "Points";
+  $("statGoals").textContent = G.trainBullseyes;
+  $("statGoalsLabel").textContent = "Bullseyes";
+  $("endMenu").classList.remove("hidden");
+  $("touchControls").classList.add("hidden");
+  if (youP) spawnConfetti(V3(youP.pos.x, 3, youP.pos.z));
+}
+
 function startMatch() {
+  if (G.playMode === "training") { startTraining(); return; }
+  G.training = false;
+  targetGroup.visible = false;
+  for (const ply of players) ply.mesh.grp.visible = true;
+  G.juggles = 0;
   Snd.init();
   G.scores = [0, 0]; G.shots = [0, 0]; G.possTime = [0, 0];
   G.elapsed = 0; G.stamina = 100; G.lastMinute = -1;
@@ -1433,6 +1648,12 @@ function onGoal(scoringTeam) {
 
 function endMatch() {
   G.mode = "ended";
+  G.training = false;
+  targetGroup.visible = false;
+  for (const ply of players) ply.mesh.grp.visible = true;
+  $("statShotsLabel").textContent = "WAS shots";
+  $("statPossessionLabel").textContent = "Possession";
+  $("statGoalsLabel").textContent = "Your goals";
   G.celebrateTeam = G.scores[0] > G.scores[1] ? 0 : G.scores[1] > G.scores[0] ? 1 : -1;
   Snd.whistle(3, true);
   const opp = OPPONENTS[G.opponent];
@@ -1464,6 +1685,9 @@ function togglePause() {
 function quitToMenu() {
   G.mode = "menu";
   G.celebrateTeam = -1;
+  G.training = false;
+  targetGroup.visible = false;
+  for (const ply of players) ply.mesh.grp.visible = true;
   $("pauseMenu").classList.add("hidden");
   $("endMenu").classList.add("hidden");
   $("hud").classList.add("hidden");
@@ -1559,7 +1783,7 @@ function stepBallOwned(dt) {
 }
 
 function checkPickups() {
-  if (ball.owner || userControl || G.mode !== "playing") return;
+  if (ball.owner || userControl || G.training || G.mode !== "playing") return;
   let best = null, bd = 1e9;
   for (const ply of players) {
     if (ply === youP) continue; // the human traps the ball with real touches
@@ -1598,7 +1822,7 @@ function checkPickups() {
   gainPossession(best);
 }
 function contestSteals(dt) {
-  if (G.mode !== "playing") return;
+  if (G.mode !== "playing" || G.training) return;
   // CPU pressure can poke the ball away from the human after sustained contact
   if (userControl && youP) {
     if (youP.protectT > 0) { youP.contest = 0; return; }
@@ -1690,7 +1914,7 @@ function userDesiredVelocity(dt) {
 function updatePlayer(p, dt) {
   let desired;
   if (p === youP && G.mode === "playing") desired = userDesiredVelocity(dt);
-  else desired = aiDesired(p);
+  else desired = G.training ? V3() : aiDesired(p);
 
   if (p.lungeT > 0) {
     const lungeSpeed = p === youP ? 13 : 15.5;
@@ -1869,6 +2093,7 @@ function updateMatchNow() {
     if (G.charging) prompt = "Release SPACE to shoot! 🎯";
     else if (userControl) prompt = "⚽ SPACE shoot · K pass";
     else if (ball.owner && ball.owner.team === 1 && distXZ(youP.pos, ball.owner.pos) < 5) prompt = "🛡️ K tackle — win it back!";
+    else if (!ball.owner && ball.pos.y > 0.85 && youP && distXZ(youP.pos, ball.pos) < 3.2) prompt = "🎪 K — juggle it!";
     else if (!ball.owner) prompt = "🏃 Chase the ball";
     else if (ball.owner.team === 0) prompt = "📣 Your mate has it — get open!";
     else prompt = "🎥 WAS Park is watching…";
@@ -1918,9 +2143,10 @@ function stepGame(dt) {
     $("shotBar").style.width = (G.charge * 100).toFixed(0) + "%";
   }
 
-  // goal?
+  // goal / training?
   if (G.mode === "playing") {
-    if (ball.pos.x > FIELD_X + 0.1 && Math.abs(ball.pos.z) < GOAL_HALF && ball.pos.y < GOAL_H) onGoal(0);
+    if (G.training) updateTraining(dt);
+    else if (ball.pos.x > FIELD_X + 0.1 && Math.abs(ball.pos.z) < GOAL_HALF && ball.pos.y < GOAL_H) onGoal(0);
     else if (ball.pos.x < -FIELD_X - 0.1 && Math.abs(ball.pos.z) < GOAL_HALF && ball.pos.y < GOAL_H) onGoal(1);
     else if (G.elapsed >= G.duration) endMatch();
   }
@@ -1963,25 +2189,26 @@ function setFov(target, dt) {
   }
 }
 function snapCamera() {
+  if (renderer.xr.isPresenting) return;
   if (!youP) { camPosSmooth.copy(camera.position); return; }
   if (G.camMode === "fp") {
     const dir = camDirVec();
     camera.position.set(youP.pos.x + dir.x * 0.25, 1.62, youP.pos.z + dir.z * 0.25);
     camera.rotation.set(camPitch, -camYaw - Math.PI / 2, 0);
-    camera.fov = 68;
+    camera.fov = camera.aspect < 1 ? 80 : 68;
   } else if (G.camMode === "chase") {
     const dir = camDirVec();
     camera.position.set(youP.pos.x - dir.x * 7.4, 3.25, youP.pos.z - dir.z * 7.4);
     const look = V3(youP.pos.x + dir.x * 4.6, 1.25, youP.pos.z + dir.z * 4.6);
     camera.lookAt(look);
     camLookSmooth.copy(look);
-    camera.fov = 60;
+    camera.fov = camera.aspect < 1 ? 68 : 60;
   } else {
     camera.position.set(clamp(ball.pos.x * 0.55, -15, 15), 25, 35);
     const look = V3(ball.pos.x * 0.7, 0, ball.pos.z * 0.3);
     camera.lookAt(look);
     camLookSmooth.copy(look);
-    camera.fov = 52;
+    camera.fov = camera.aspect < 1 ? 60 : 52;
   }
   camera.updateProjectionMatrix();
   camPosSmooth.copy(camera.position);
@@ -1998,10 +2225,16 @@ function updateCamera(dt, t) {
     return;
   }
   if (!youP) return;
+  if (renderer.xr.isPresenting) {
+    youP.mesh.grp.visible = false;
+    rig.position.set(youP.pos.x, 0, youP.pos.z);
+    rig.rotation.set(0, -camYaw - Math.PI / 2, 0);
+    return;
+  }
   youP.mesh.grp.visible = G.camMode !== "fp";
 
   if (G.camMode === "fp") {
-    setFov(68, dt);
+    setFov(camera.aspect < 1 ? 80 : 68, dt);
     const spd = Math.hypot(youP.vel.x, youP.vel.z);
     const bob = spd > 0.5 ? Math.abs(Math.sin(bobPhase)) * 0.07 : Math.sin(t * 2) * 0.015;
     const celebrate = (G.mode === "goal" && G.celebrateTeam === 0) ? Math.abs(Math.sin(t * 8)) * 0.3 : 0;
@@ -2016,7 +2249,7 @@ function updateCamera(dt, t) {
   }
 
   if (G.camMode === "chase") {
-    setFov(60, dt);
+    setFov(camera.aspect < 1 ? 68 : 60, dt);
     const dir = camDirVec();
     tmpV.set(youP.pos.x - dir.x * 7.4, 3.25, youP.pos.z - dir.z * 7.4);
     if (camPosSmooth.distanceTo(tmpV) > 18) camPosSmooth.copy(tmpV);
@@ -2030,7 +2263,7 @@ function updateCamera(dt, t) {
   }
 
   // TV broadcast
-  setFov(52, dt);
+  setFov(camera.aspect < 1 ? 60 : 52, dt);
   const tx = clamp(ball.pos.x * 0.55, -15, 15);
   const tz = clamp(ball.pos.z * 0.3, -8, 8);
   tmpV.set(tx * 0.8, 25, 35);
@@ -2050,7 +2283,6 @@ function updateCamera(dt, t) {
 // ---------- Main loop ----------
 const clock = new THREE.Clock();
 function loop() {
-  requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
 
@@ -2113,7 +2345,9 @@ function setupRow(rowId, cb) {
     btn.addEventListener("click", () => {
       row.querySelectorAll(".opt").forEach((b) => b.classList.remove("selected"));
       btn.classList.add("selected");
-      cb(parseInt(btn.dataset.value, 10));
+      const rawVal = btn.dataset.value;
+      const numVal = parseInt(rawVal, 10);
+      cb(Number.isNaN(numVal) ? rawVal : numVal);
       btn.blur();
     });
   });
@@ -2134,6 +2368,7 @@ function applyOpponent(idx) {
   fb.textContent = opp.short;
   fb.className = "final-badge opp " + opp.badge;
 }
+setupRow("modeRow", (v) => { G.playMode = v; });
 setupRow("durationRow", (v) => { G.duration = v; });
 setupRow("difficultyRow", (v) => { G.difficulty = v; });
 setupRow("formatRow", (v) => {
@@ -2156,7 +2391,7 @@ $("restartBtn").addEventListener("click", () => startMatch());
 $("quitBtn").addEventListener("click", () => quitToMenu());
 $("pauseBtn").addEventListener("click", () => togglePause());
 function tryFullscreen() {
-  if (!isTouch || document.fullscreenElement) return;
+  if (!isTouch || document.fullscreenElement || renderer.xr.isPresenting) return;
   const el = document.documentElement;
   if (el.requestFullscreen) {
     const pr = el.requestFullscreen();
@@ -2168,6 +2403,34 @@ $("fsBtn").addEventListener("click", () => {
   if (document.fullscreenElement) { if (document.exitFullscreen) document.exitFullscreen(); }
   else tryFullscreen();
 });
+const vrBtn = $("vrBtn");
+if (navigator.xr && navigator.xr.isSessionSupported) {
+  navigator.xr.isSessionSupported("immersive-vr")
+    .then((ok) => { if (ok && vrBtn) vrBtn.classList.remove("hidden"); })
+    .catch(() => { /* no XR */ });
+}
+if (vrBtn) {
+  vrBtn.addEventListener("click", async () => {
+    Snd.init();
+    try {
+      const session = await navigator.xr.requestSession("immersive-vr", {
+        optionalFeatures: ["local-floor", "bounded-floor"],
+      });
+      session.addEventListener("selectstart", () => {
+        if (G.mode !== "playing") return;
+        if (ballNearYou(2.8)) userShoot(0.75);
+        else userTackle();
+      });
+      session.addEventListener("squeezestart", () => {
+        if (G.mode === "playing") userAction();
+      });
+      await renderer.xr.setSession(session);
+      if (G.mode === "menu" || G.mode === "ended") startMatch();
+    } catch (err) {
+      vrBtn.textContent = "🥽 VR no disponible en este navegador";
+    }
+  });
+}
 document.querySelectorAll(".cam-btn").forEach((btn) => {
   btn.addEventListener("click", () => { setCamMode(btn.dataset.cam); btn.blur(); });
 });
@@ -2187,8 +2450,7 @@ ball.owner = null;
 userControl = false;
 ball.pos.set(0, BALL_R, 0);
 ball.vel.set(0, 0, 0);
-if (isTouch) G.camMode = "chase";
 updateCamButtons();
 applyOpponent(0);
 drawScoreScreen();
-loop();
+renderer.setAnimationLoop(loop);

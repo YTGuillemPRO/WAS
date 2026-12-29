@@ -211,6 +211,8 @@ body.touch #ballArrow { bottom: calc(244px + env(safe-area-inset-bottom, 0px)); 
   transition: transform .18s ease, background .18s ease;
 }
 .btn-play:hover { background: var(--green); transform: translateY(-2px); }
+#vrBtn { border-color: var(--gold); color: var(--gold); }
+#vrBtn:hover { background: rgba(245,197,24,.12); }
 .btn-secondary {
   margin-top: 12px; width: 100%;
   font-family: var(--font-head); font-weight: 600; font-size: 1rem;

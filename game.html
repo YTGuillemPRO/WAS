@@ -98,6 +98,14 @@
       <p class="menu-desc">Step into WAS Park in first person, VR-style: take real touches, ride the tackle, pick your pass and bury it top corner. Solo vs the CPU in 1v1, 2v2 or 3v3 park matches.</p>
 
       <div class="menu-group">
+        <h3>Game mode</h3>
+        <div class="option-row" id="modeRow">
+          <button class="opt selected" data-value="match">⚽ Match</button>
+          <button class="opt" data-value="training">🎯 Target Training</button>
+        </div>
+      </div>
+
+      <div class="menu-group">
         <h3>Match format</h3>
         <div class="option-row" id="formatRow">
           <button class="opt" data-value="1">1v1 Duel</button>
@@ -134,6 +142,7 @@
       </div>
 
       <button id="startBtn" class="btn-play">▶ Enter WAS Park</button>
+      <button id="vrBtn" class="btn-secondary hidden">🥽 Enter VR headset</button>
 
       <div class="menu-controls">
         <div><kbd>W A S D</kbd> Move (view-relative)</div>
@@ -143,7 +152,7 @@
         <div><kbd>K</kbd> Pass / Tackle</div>
         <div><kbd>C</kbd> Camera VR · Chase · TV</div>
       </div>
-      <p class="menu-note">📱 Móvil: stick izquierdo para moverte, arrastra el lado derecho para mirar. La cámara empieza en modo Chase (una mano); pulsa 📷 para pasar a VR y ⚡ para sprint fijo.</p>
+      <p class="menu-note">📱 Móvil en VR: primera persona como en el juego de VR — stick izquierdo para moverte, arrastra el lado derecho para mirar, ⚡ sprint fijo y 📷 para cambiar de cámara. 🥽 ¿Tienes headset? Entra en VR real si tu navegador lo admite.</p>
       <a class="back-link" href="index.html">← Back to wearesoccernetwork.com</a>
     </div>
   </div>
@@ -169,9 +178,9 @@
         <div class="final-team"><strong id="finalOPP">0</strong><span class="final-badge opp" id="finalOppBadge">DET</span></div>
       </div>
       <div class="stats-grid">
-        <div><strong id="statShots">0</strong><span>WAS shots</span></div>
-        <div><strong id="statPossession">50%</strong><span>Possession</span></div>
-        <div><strong id="statGoals">0</strong><span>Your goals</span></div>
+        <div><strong id="statShots">0</strong><span id="statShotsLabel">WAS shots</span></div>
+        <div><strong id="statPossession">50%</strong><span id="statPossessionLabel">Possession</span></div>
+        <div><strong id="statGoals">0</strong><span id="statGoalsLabel">Your goals</span></div>
       </div>
       <button id="againBtn" class="btn-play">▶ Play again</button>
       <button id="menuBtn" class="btn-secondary">Back to menu</button>
