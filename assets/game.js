@@ -65,6 +65,7 @@ let userControl = false;
 let camYaw = 0, camPitch = -0.52, manualLookT = 0;
 let bobPhase = 0, userTouchCd = 0, pokeCd = 0, kickAnimT = 0, kickPower = 1;
 const players = [];
+const isTouch = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
 const ball = {
   mesh: null, pos: V3(0, BALL_R, 0), vel: V3(),
   owner: null, ignore: null, ignoreT: 0, lastTouch: 0, postCd: 0, bounceCd: 0,
@@ -173,7 +174,7 @@ const Snd = {
 
 // ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouch ? 1.75 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -198,7 +199,8 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 2.15);
 sun.position.set(30, 44, 22);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+const shadowRes = isTouch ? 1024 : 2048;
+sun.shadow.mapSize.set(shadowRes, shadowRes);
 sun.shadow.camera.left = -45; sun.shadow.camera.right = 45;
 sun.shadow.camera.top = 35; sun.shadow.camera.bottom = -35;
 sun.shadow.camera.far = 120;
@@ -710,6 +712,7 @@ fpLegs.visible = false;
 function triggerKick(power = 1) {
   kickAnimT = 0.28;
   kickPower = power;
+  if (power >= 0.8 && navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* noop */ } }
 }
 function updateFPLegs(dt) {
   const active = G.camMode === "fp" && (G.mode === "playing" || G.mode === "goal");
@@ -1232,7 +1235,6 @@ function releaseShootHold() {
   $("shotMeter").style.visibility = "hidden";
 }
 // touch controls
-const isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
 if (isTouch) document.body.classList.add("touch");
 
 const joyZone = $("joystickZone"), joyBase = $("joystickBase"), joyStick = $("joystickStick");
@@ -1275,7 +1277,13 @@ function bindTouchBtn(id, down, up) {
 bindTouchBtn("btnShoot", startShootHold, releaseShootHold);
 bindTouchBtn("btnPass", userAction);
 bindTouchBtn("btnCamera", () => cycleCamera());
-bindTouchBtn("btnSprint", () => { touchSprint = true; }, () => { touchSprint = false; });
+const sprintBtn = $("btnSprint");
+sprintBtn.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  touchSprint = !touchSprint;
+  sprintBtn.classList.toggle("active", touchSprint);
+});
+sprintBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // mouse-drag / touch-drag looking (first-person & chase cameras)
 let lookPointerId = null;
@@ -1292,7 +1300,7 @@ window.addEventListener("pointermove", (e) => {
   lastLook.x = e.clientX; lastLook.y = e.clientY;
   camYaw += dx * 0.0038;
   camPitch = clamp(camPitch - dy * 0.0032, -1.05, 0.5);
-  manualLookT = 1.1;
+  manualLookT = isTouch ? 0.65 : 1.1;
 });
 function lookEnd(e) { if (e.pointerId === lookPointerId) lookPointerId = null; }
 window.addEventListener("pointerup", lookEnd);
@@ -1304,14 +1312,14 @@ function updateLook(dt) {
   let manual = false;
   if (keys.has("ArrowLeft") || keys.has("KeyQ")) { camYaw -= 2.35 * dt; manual = true; }
   if (keys.has("ArrowRight") || keys.has("KeyE")) { camYaw += 2.35 * dt; manual = true; }
-  if (manual) manualLookT = 1.1;
+  if (manual) manualLookT = isTouch ? 0.65 : 1.1;
   else manualLookT -= dt;
   // gentle auto-align while running forward so the view stays readable
   if (manualLookT <= 0 && youP && inputVec.lengthSq() > 0.04) {
     const fwdIn = inputVec.x * Math.cos(camYaw) + inputVec.z * Math.sin(camYaw);
     if (fwdIn > 0.3) {
       const target = Math.atan2(inputVec.z, inputVec.x);
-      camYaw = lerpAngle(camYaw, target, Math.min(1, dt * 1.7));
+      camYaw = lerpAngle(camYaw, target, Math.min(1, dt * (isTouch ? 3.0 : 1.7)));
     }
   }
 }
@@ -1395,7 +1403,7 @@ function startMatch() {
   $("pauseMenu").classList.add("hidden");
   $("endMenu").classList.add("hidden");
   $("hud").classList.remove("hidden");
-  if (isTouch) $("touchControls").classList.remove("hidden");
+  if (isTouch) { $("touchControls").classList.remove("hidden"); tryFullscreen(); }
   camLookSmooth.set(0, 0, 0);
   snapCamera();
   updateCamButtons();
@@ -1417,6 +1425,7 @@ function onGoal(scoringTeam) {
   Snd.whistle(1);
   Snd.cheer();
   Snd.horn();
+  if (navigator.vibrate) { try { navigator.vibrate([60, 40, 140]); } catch (e) { /* noop */ } }
   say(scoringTeam === 0 ? "WAS Park erupts! 🔥" : "They nick one… hit back! 💪");
   spawnConfetti(ball.pos.clone());
   setPossessionLabel();
@@ -2146,16 +2155,31 @@ $("resumeBtn").addEventListener("click", () => togglePause());
 $("restartBtn").addEventListener("click", () => startMatch());
 $("quitBtn").addEventListener("click", () => quitToMenu());
 $("pauseBtn").addEventListener("click", () => togglePause());
+function tryFullscreen() {
+  if (!isTouch || document.fullscreenElement) return;
+  const el = document.documentElement;
+  if (el.requestFullscreen) {
+    const pr = el.requestFullscreen();
+    if (pr && pr.catch) pr.catch(() => { /* fullscreen blocked in this embed */ });
+  }
+}
 $("muteBtn").addEventListener("click", () => Snd.setMuted(!Snd.muted));
+$("fsBtn").addEventListener("click", () => {
+  if (document.fullscreenElement) { if (document.exitFullscreen) document.exitFullscreen(); }
+  else tryFullscreen();
+});
 document.querySelectorAll(".cam-btn").forEach((btn) => {
   btn.addEventListener("click", () => { setCamMode(btn.dataset.cam); btn.blur(); });
 });
 
-window.addEventListener("resize", () => {
+function fitScreen() {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-});
+}
+window.addEventListener("resize", fitScreen);
+window.addEventListener("orientationchange", () => setTimeout(fitScreen, 80));
+if (window.visualViewport) window.visualViewport.addEventListener("resize", fitScreen);
 
 // init demo scene behind menu
 kickoff(0);
@@ -2163,6 +2187,7 @@ ball.owner = null;
 userControl = false;
 ball.pos.set(0, BALL_R, 0);
 ball.vel.set(0, 0, 0);
+if (isTouch) G.camMode = "chase";
 updateCamButtons();
 applyOpponent(0);
 drawScoreScreen();
