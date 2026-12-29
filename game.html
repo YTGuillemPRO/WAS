@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>WAS 3D — Play the Match | We Are Soccer Network</title>
-  <meta name="description" content="Play WAS 3D: the We Are Soccer Network 3D soccer game. Live matches vs the CPU in a packed night stadium.">
+  <title>WAS Park 3D — First-Person Soccer VR | We Are Soccer Network</title>
+  <meta name="description" content="Step into WAS Park: a first-person, VR-style 3D soccer game from We Are Soccer Network. 1v1, 2v2 and 3v3 park matches vs the CPU.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -30,7 +30,20 @@
       <button id="pauseBtn" class="hud-btn" title="Pause (P)" aria-label="Pause game">⏸</button>
     </div>
 
+    <div class="cam-buttons" id="camButtons">
+      <button class="cam-btn active" data-cam="fp" title="VR first-person camera">VR</button>
+      <button class="cam-btn" data-cam="chase" title="Chase camera">CHASE</button>
+      <button class="cam-btn" data-cam="broadcast" title="TV broadcast camera">TV</button>
+    </div>
+
     <canvas id="radar" width="180" height="118" aria-hidden="true"></canvas>
+
+    <div id="crosshair" class="hidden"></div>
+    <div id="ballArrow" class="hidden"><span id="ballArrowIcon">➤</span><span id="ballDist">0m</span></div>
+    <div id="matchNow">
+      <div id="ticker"></div>
+      <div id="prompt" class="hidden"></div>
+    </div>
 
     <div class="meters">
       <div class="meter">
@@ -44,11 +57,12 @@
     </div>
 
     <div class="controls-hint" id="controlsHint">
-      <span><b>WASD / ↑↓←→</b> Move</span>
+      <span><b>WASD</b> Move</span>
+      <span><b>Drag / ← →</b> Look</span>
       <span><b>Shift</b> Sprint</span>
       <span><b>Hold SPACE</b> Shoot</span>
       <span><b>K</b> Pass / Tackle</span>
-      <span><b>Q</b> Switch player</span>
+      <span><b>C</b> Camera</span>
       <span><b>P</b> Pause</span>
     </div>
   </div>
@@ -65,7 +79,7 @@
       <div id="joystickBase"><div id="joystickStick"></div></div>
     </div>
     <div class="touch-buttons">
-      <button class="touch-btn small" id="btnSwitch" aria-label="Switch player">⇄</button>
+      <button class="touch-btn small" id="btnCamera" aria-label="Cycle camera">📷</button>
       <button class="touch-btn" id="btnSprint" aria-label="Sprint">⚡</button>
       <button class="touch-btn pass" id="btnPass" aria-label="Pass or tackle">PASS</button>
       <button class="touch-btn shoot" id="btnShoot" aria-label="Shoot">SHOT</button>
@@ -75,10 +89,19 @@
   <!-- ============ Main menu ============ -->
   <div id="menu" class="overlay">
     <div class="menu-card">
-      <p class="menu-eyebrow">⚽ Est. 2021 · Novi, Michigan</p>
-      <h1>WAS <span>3D</span></h1>
-      <p class="menu-tagline">Your place for everything soccer — now playable!</p>
-      <p class="menu-desc">Jump into a live 3D match under the lights. Dribble past defenders, pick your pass, and bury it top corner. WAS (green) vs the CPU in a packed night stadium.</p>
+      <p class="menu-eyebrow">⚽ WAS Park · First-person soccer</p>
+      <h1>WE ARE<br>SOCCER <span>VR PARK</span></h1>
+      <p class="menu-tagline">You're on the pitch — not watching it.</p>
+      <p class="menu-desc">Step into WAS Park in first person, VR-style: take real touches, ride the tackle, pick your pass and bury it top corner. Solo vs the CPU in 1v1, 2v2 or 3v3 park matches.</p>
+
+      <div class="menu-group">
+        <h3>Match format</h3>
+        <div class="option-row" id="formatRow">
+          <button class="opt" data-value="1">1v1 Duel</button>
+          <button class="opt selected" data-value="2">2v2</button>
+          <button class="opt" data-value="3">3v3 Park</button>
+        </div>
+      </div>
 
       <div class="menu-group">
         <h3>Match length</h3>
@@ -107,17 +130,17 @@
         </div>
       </div>
 
-      <button id="startBtn" class="btn-play">▶ Kick Off</button>
+      <button id="startBtn" class="btn-play">▶ Enter WAS Park</button>
 
       <div class="menu-controls">
-        <div><kbd>W A S D</kbd> Move</div>
+        <div><kbd>W A S D</kbd> Move (view-relative)</div>
+        <div><kbd>Drag mouse / ← →</kbd> Look around</div>
         <div><kbd>Shift</kbd> Sprint</div>
-        <div><kbd>Hold Space</kbd> Charge shot</div>
+        <div><kbd>Hold Space</kbd> Shoot</div>
         <div><kbd>K</kbd> Pass / Tackle</div>
-        <div><kbd>Q</kbd> Switch</div>
-        <div><kbd>P</kbd> Pause</div>
+        <div><kbd>C</kbd> Camera VR · Chase · TV</div>
       </div>
-      <p class="menu-note">On mobile: left thumbstick + on-screen buttons.</p>
+      <p class="menu-note">Mobile: left thumbstick to move, drag the right side of the screen to look around.</p>
       <a class="back-link" href="index.html">← Back to wearesoccernetwork.com</a>
     </div>
   </div>
@@ -140,10 +163,10 @@
       <div class="final-score">
         <div class="final-team"><span class="final-badge was">WAS</span><strong id="finalWAS">0</strong></div>
         <span class="final-sep">–</span>
-        <div class="final-team"><strong id="finalOPP">0</strong><span class="final-badge opp" id="finalOppBadge">RYU</span></div>
+        <div class="final-team"><strong id="finalOPP">0</strong><span class="final-badge opp" id="finalOppBadge">DET</span></div>
       </div>
       <div class="stats-grid">
-        <div><strong id="statShots">0</strong><span>Shots (you)</span></div>
+        <div><strong id="statShots">0</strong><span>WAS shots</span></div>
         <div><strong id="statPossession">50%</strong><span>Possession</span></div>
         <div><strong id="statGoals">0</strong><span>Your goals</span></div>
       </div>
