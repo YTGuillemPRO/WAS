@@ -64,6 +64,49 @@ body {
   font-size: 1.15rem; backdrop-filter: blur(8px);
 }
 .hud-btn:hover { border-color: var(--green); }
+.cam-buttons { position: absolute; top: 70px; right: 14px; display: flex; gap: 6px; pointer-events: auto; }
+.cam-btn {
+  font-family: var(--font-head); font-size: .68rem; font-weight: 600; letter-spacing: .12em;
+  padding: 7px 12px; border-radius: 999px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+  backdrop-filter: blur(8px); transition: all .18s ease;
+}
+.cam-btn:hover { color: var(--text); border-color: var(--green); }
+.cam-btn.active { background: var(--green-dark); border-color: var(--green); color: #fff; }
+#crosshair {
+  position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px;
+  border: 2px solid rgba(255,255,255,.85); border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(0,0,0,.25);
+}
+#ballArrow {
+  position: absolute; left: 50%; bottom: 158px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 7px;
+  background: rgba(9,14,11,.78); border: 1px solid rgba(245,197,24,.6); border-radius: 999px;
+  padding: 6px 14px 6px 10px;
+  font-family: var(--font-head); font-size: .85rem; font-weight: 600; color: #fff;
+  backdrop-filter: blur(6px);
+}
+#ballArrowIcon { display: inline-block; color: var(--gold); font-size: 1rem; line-height: 1; transition: transform .08s linear; }
+#matchNow {
+  position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%);
+  width: min(94vw, 640px); text-align: center;
+}
+#ticker {
+  font-family: var(--font-head); font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
+  font-size: clamp(.95rem, 2.6vw, 1.3rem); color: var(--gold);
+  text-shadow: 0 3px 14px rgba(0,0,0,.65);
+  opacity: 0; transform: translateY(6px); transition: opacity .25s ease, transform .25s ease;
+}
+#ticker.show { opacity: 1; transform: none; }
+#prompt {
+  display: inline-block; margin-top: 6px;
+  padding: 7px 16px; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--line);
+  font-size: .82rem; font-weight: 500; color: var(--text);
+  backdrop-filter: blur(6px);
+}
+body.touch #matchNow { bottom: 172px; }
+body.touch #ballArrow { bottom: 244px; }
 #radar {
   position: absolute; top: 14px; left: 14px;
   background: rgba(6,12,8,.72); border: 1px solid var(--line); border-radius: 12px;
@@ -236,6 +279,8 @@ kbd {
 
 /* ---------- Responsive ---------- */
 @media (max-width: 760px) {
+  #matchNow { bottom: 172px; }
+  #ballArrow { bottom: 244px; }
   #radar { display: none; }
   .controls-hint { display: none; }
   .meters { bottom: auto; top: 76px; width: 140px; }

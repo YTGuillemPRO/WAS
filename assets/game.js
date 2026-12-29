@@ -1,6 +1,7 @@
 // ============================================================
-// WAS 3D — We Are Soccer Network playable 3D soccer game
-// 5v5 matches vs CPU · Three.js · keyboard + touch controls
+// WAS 3D — WE ARE SOCCER PARK (first-person VR-style soccer)
+// You are the player: physical touches, 1v1/2v2/3v3 park matches vs CPU.
+// Three.js · mouse-drag / arrows look · WASD move · touch controls
 // ============================================================
 import * as THREE from "three";
 
@@ -17,10 +18,10 @@ function lerpAngle(a, b, t) {
 }
 
 // ---------- Constants ----------
-const FIELD_X = 32;          // half length (goals at ±32)
-const FIELD_Z = 21;          // half width
-const GOAL_HALF = 4.5;       // goal half width
-const GOAL_H = 2.6;
+const FIELD_X = 24;          // half length of the park court (goals at ±24)
+const FIELD_Z = 15;          // half width
+const GOAL_HALF = 3.4;       // goal half width
+const GOAL_H = 2.1;
 const BALL_R = 0.34;
 const PLAYER_R = 0.55;
 
@@ -30,24 +31,39 @@ const OPPONENTS = [
   { name: "Golden Stars", short: "GLD", shirt: 0xf5b301, shorts: 0x141414, badge: "gold" },
 ];
 const DIFFS = [
-  { oppSpeed: 6.9, oppSprint: 9.6, shootErr: 2.7, stealRate: 0.55, passIQ: 0.35, shootRange: 14 },
-  { oppSpeed: 7.9, oppSprint: 11.0, shootErr: 1.7, stealRate: 0.85, passIQ: 0.60, shootRange: 16.5 },
-  { oppSpeed: 8.7, oppSprint: 12.2, shootErr: 1.0, stealRate: 1.30, passIQ: 0.85, shootRange: 19 },
+  { oppSpeed: 5.7, oppSprint: 8.0, shootErr: 2.2, stealRate: 0.5, passIQ: 0.35, shootRange: 12 },
+  { oppSpeed: 6.6, oppSprint: 9.2, shootErr: 1.4, stealRate: 0.8, passIQ: 0.60, shootRange: 14.5 },
+  { oppSpeed: 7.4, oppSprint: 10.2, shootErr: 0.9, stealRate: 1.2, passIQ: 0.85, shootRange: 17 },
 ];
-const FORMATION = [
-  ["GK", -28, 0], ["DF", -15, -8], ["DF", -15, 8], ["MF", -3, 0], ["FW", 9, 0],
-];
+// Team-local coordinates (x toward the opponent goal). The LAST WAS entry is YOU.
+const FORMATS = {
+  1: {
+    was: [["GK", -21, 0], ["FW", 3, 0, true]],
+    opp: [["GK", -21, 0], ["FW", 3, 0]],
+  },
+  2: {
+    was: [["GK", -21, 0], ["MF", -5, -4], ["FW", 4, 1, true]],
+    opp: [["GK", -21, 0], ["MF", 5, 4], ["FW", 4, -1]],
+  },
+  3: {
+    was: [["GK", -21, 0], ["DF", -10, -6], ["MF", -3, 5], ["FW", 5, 0, true]],
+    opp: [["GK", -21, 0], ["DF", 10, 6], ["MF", 3, -5], ["FW", 4, 0]],
+  },
+};
 
 // ---------- Game state ----------
 const G = {
   mode: "menu", // menu | playing | paused | goal | ended
-  duration: 120, difficulty: 1, opponent: 0,
+  duration: 120, difficulty: 1, opponent: 0, format: 2, camMode: "fp",
   elapsed: 0, scores: [0, 0], shots: [0, 0],
   possTime: [0, 0], goalT: 0, concedTeam: 0, celebrateTeam: -1,
   switchT: 0, charge: 0, charging: false, stamina: 100,
-  lastMinute: -1, lastPossLabel: "",
+  lastMinute: -1, lastPossLabel: "", lastPrompt: "",
 };
-let controlled = null;
+let youP = null;
+let userControl = false;
+let camYaw = 0, camPitch = -0.52, manualLookT = 0;
+let bobPhase = 0, userTouchCd = 0, pokeCd = 0, kickAnimT = 0, kickPower = 1;
 const players = [];
 const ball = {
   mesh: null, pos: V3(0, BALL_R, 0), vel: V3(),
@@ -133,6 +149,21 @@ const Snd = {
     src.connect(bp); bp.connect(g); g.connect(this.master);
     src.start(t); src.stop(t + 2.5);
   },
+  horn() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [392, 523, 659].forEach((freq, i) => {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = "sawtooth"; o.frequency.value = freq;
+      const start = t + i * 0.02;
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(0.055, start + 0.04);
+      g.gain.setValueAtTime(0.055, start + 0.45);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 0.75);
+      o.connect(g); g.connect(this.master);
+      o.start(start); o.stop(start + 0.8);
+    });
+  },
   setMuted(m) {
     this.muted = m;
     if (this.master) this.master.gain.value = m ? 0 : 0.9;
@@ -151,17 +182,21 @@ renderer.toneMappingExposure = 1.12;
 $("gameMount").appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x05090f);
-scene.fog = new THREE.Fog(0x06110b, 75, 170);
+scene.background = new THREE.Color(0x87cdea);
+scene.fog = new THREE.Fog(0xbfe6f7, 85, 215);
 
-const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 400);
-camera.position.set(0, 26, 38);
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 400);
+camera.rotation.order = "YXZ";
+camera.position.set(0, 22, 38);
+scene.add(camera);
 const camLook = V3(0, 0, 0);
+const camPosSmooth = V3(0, 22, 38);
+const camLookSmooth = V3(0, 0, 0);
 
-const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x1c2b1c, 0.85);
+const hemi = new THREE.HemisphereLight(0xd6ecff, 0x2e6b3e, 1.15);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffffff, 1.9);
-sun.position.set(26, 40, 20);
+const sun = new THREE.DirectionalLight(0xffffff, 2.15);
+sun.position.set(30, 44, 22);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.left = -45; sun.shadow.camera.right = 45;
@@ -170,7 +205,7 @@ sun.shadow.camera.far = 120;
 sun.shadow.bias = -0.0004;
 scene.add(sun);
 [[-32, 22], [32, -22]].forEach(([x, z]) => {
-  const spot = new THREE.SpotLight(0xfff4d6, 0.55, 160, 0.75, 1);
+  const spot = new THREE.SpotLight(0xfff4d6, 0.16, 160, 0.75, 1);
   spot.position.set(x, 26, z);
   spot.target.position.set(0, 0, 0);
   scene.add(spot); scene.add(spot.target);
@@ -204,15 +239,15 @@ const pitchTex = canvasTex(1024, 680, (g, W, H) => {
   g.strokeRect(PX(-FIELD_X), PZ(-FIELD_Z), FIELD_X * 2 * SX, FIELD_Z * 2 * SZ);
   // halfway + centre circle
   g.beginPath(); g.moveTo(PX(0), PZ(-FIELD_Z)); g.lineTo(PX(0), PZ(FIELD_Z)); g.stroke();
-  g.beginPath(); g.arc(PX(0), PZ(0), 9 * SX, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.arc(PX(0), PZ(0), 6.5 * SX, 0, Math.PI * 2); g.stroke();
   g.fillStyle = "#fff";
   g.beginPath(); g.arc(PX(0), PZ(0), 5, 0, Math.PI * 2); g.fill();
   // boxes both ends
   [-1, 1].forEach((s) => {
     const gx = s * FIELD_X;
-    g.strokeRect(Math.min(PX(gx), PX(gx - s * 11)), PZ(-13), 11 * SX, 26 * SZ);
-    g.strokeRect(Math.min(PX(gx), PX(gx - s * 4.5)), PZ(-7.5), 4.5 * SX, 15 * SZ);
-    g.beginPath(); g.arc(PX(gx - s * 8), PZ(0), 4, 0, Math.PI * 2); g.fill();
+    g.strokeRect(Math.min(PX(gx), PX(gx - s * 8)), PZ(-10), 8 * SX, 20 * SZ);
+    g.strokeRect(Math.min(PX(gx), PX(gx - s * 3.5)), PZ(-6), 3.5 * SX, 12 * SZ);
+    g.beginPath(); g.arc(PX(gx - s * 6), PZ(0), 4, 0, Math.PI * 2); g.fill();
   });
   // corner arcs
   [[-FIELD_X, -FIELD_Z], [FIELD_X, -FIELD_Z], [-FIELD_X, FIELD_Z], [FIELD_X, FIELD_Z]].forEach(([x, z]) => {
@@ -223,7 +258,7 @@ pitchTex.colorSpace = THREE.SRGBColorSpace;
 
 const crowdTex = canvasTex(512, 256, (g, W, H) => {
   g.fillStyle = "#0a1410"; g.fillRect(0, 0, W, H);
-  const cols = ["#c9d4c5", "#8fa398", "#57705f", "#d8c9a3", "#7d94b8", "#b8574a", "#e5e8e2", "#3f5a49"];
+  const cols = ["#ffffff", "#ffd9a0", "#9fd8ff", "#ffb3ba", "#b5e48c", "#ffe066", "#e5e8e2", "#8ecae6", "#f4f1de"];
   for (let i = 0; i < 5200; i++) {
     g.fillStyle = cols[(Math.random() * cols.length) | 0];
     g.fillRect(Math.random() * W, Math.random() * H, 2.6, 3.4);
@@ -249,8 +284,8 @@ function boardTexture(bg, fg, main, sub, stripe) {
   });
 }
 const boardTexs = [
-  boardTexture("#0b3d1e", "#ffffff", "WAS 3D", "WE ARE SOCCER NETWORK", "#f5c518"),
-  boardTexture("#f5c518", "#141414", "GOAL!", "LIVE EVERY SUNDAY", "#14532d"),
+  boardTexture("#0b3d1e", "#ffffff", "WAS PARK", "WE ARE SOCCER · LIVE IN THE PARK", "#f5c518"),
+  boardTexture("#f5c518", "#141414", "GOAL!", "THAT'S A WAS MOMENT", "#14532d"),
   boardTexture("#f2f5f1", "#14532d", "MICHIGAN SOCCER", "ALL MICHIGAN · ALL THE TIME", "#22c55e"),
   boardTexture("#111111", "#22c55e", "@WEARESOCCERSHOW", "FOLLOW THE SHOW", "#ffffff"),
 ];
@@ -279,9 +314,38 @@ const netTex = canvasTex(128, 128, (g, W, H) => {
 netTex.wrapS = netTex.wrapT = THREE.RepeatWrapping;
 netTex.repeat.set(6, 2);
 
-// ---------- Stadium ----------
+// ---------- Giant score screen (dynamic) ----------
+const clouds = [];
+const scoreCanvas = document.createElement("canvas");
+scoreCanvas.width = 1024; scoreCanvas.height = 512;
+const scoreCtx = scoreCanvas.getContext("2d");
+const scoreTex = new THREE.CanvasTexture(scoreCanvas);
+scoreTex.colorSpace = THREE.SRGBColorSpace;
+function drawScoreScreen() {
+  if (!scoreCtx) return;
+  const g = scoreCtx, W = 1024, H = 512;
+  g.fillStyle = "#062515"; g.fillRect(0, 0, W, H);
+  g.strokeStyle = "#f5c518"; g.lineWidth = 18;
+  g.strokeRect(20, 20, W - 40, H - 40);
+  g.textAlign = "center";
+  g.fillStyle = "#f5c518";
+  g.font = "700 88px Oswald, Arial, sans-serif";
+  g.fillText("WAS PARK", W / 2, 118);
+  g.fillStyle = "#ffffff";
+  g.font = "700 205px Oswald, Arial, sans-serif";
+  g.fillText(`${G.scores[0]} — ${G.scores[1]}`, W / 2, 322);
+  g.fillStyle = "#22c55e";
+  g.font = "600 58px Oswald, Arial, sans-serif";
+  g.fillText(`WAS vs ${OPPONENTS[G.opponent].name.toUpperCase()}`, W / 2, 408);
+  g.fillStyle = "#bfe6cf";
+  g.font = "600 34px Oswald, Arial, sans-serif";
+  g.fillText("WE ARE SOCCER · LIVE IN THE PARK", W / 2, 464);
+  scoreTex.needsUpdate = true;
+}
+
+// ---------- Stadium / park ----------
 {
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(110, 80), new THREE.MeshStandardMaterial({ color: 0x0a3018, roughness: 1 }));
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(110, 80), new THREE.MeshStandardMaterial({ color: 0x35a653, roughness: 1 }));
   apron.rotation.x = -Math.PI / 2; apron.position.y = -0.03; apron.receiveShadow = true;
   scene.add(apron);
 
@@ -300,15 +364,18 @@ netTex.repeat.set(6, 2);
     scene.add(b);
   }
   for (let i = 0; i < 4; i++) {
-    const cx = -24.75 + i * 16.5;
-    board(16.2, cx, -22.9, 0, i);
-    board(16.2, cx, 22.9, 0, i + 1);
+    const cx = -18 + i * 12;
+    board(11.7, cx, -15.45, 0, i);
+    board(11.7, cx, 15.45, 0, i + 1);
   }
-  for (let i = 0; i < 3; i++) {
-    const cz = -14 + i * 14;
-    board(13.7, -36.2, cz, Math.PI / 2, i + 2);
-    board(13.7, 36.2, cz, Math.PI / 2, i);
-  }
+  // end boards hug the goal lines, leaving the goal mouth open
+  [-1, 1].forEach((side) => {
+    [-9.3, 9.3].forEach((cz, j) => {
+      board(11.8, side * 24.5, cz, Math.PI / 2, j + (side > 0 ? 1 : 2));
+    });
+    // low board behind the net
+    board(9.5, side * 26.7, 0, Math.PI / 2, side > 0 ? 0 : 3);
+  });
 
   // stands
   const standMat = new THREE.MeshStandardMaterial({ map: crowdTex, roughness: 1 });
@@ -328,7 +395,7 @@ netTex.repeat.set(6, 2);
     g.fillStyle = "#15181c"; g.fillRect(0, 0, W, H);
     for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
       const grd = g.createRadialGradient(32 + c * 64, 32 + r * 64, 2, 32 + c * 64, 32 + r * 64, 26);
-      grd.addColorStop(0, "#ffffff"); grd.addColorStop(0.5, "#fff3c4"); grd.addColorStop(1, "rgba(255,240,180,0)");
+      grd.addColorStop(0, "#e8eef2"); grd.addColorStop(0.5, "#cfd8de"); grd.addColorStop(1, "rgba(220,228,232,0)");
       g.fillStyle = grd;
       g.beginPath(); g.arc(32 + c * 64, 32 + r * 64, 26, 0, Math.PI * 2); g.fill();
     }
@@ -348,17 +415,101 @@ netTex.repeat.set(6, 2);
     scene.add(head);
   });
 
-  // stars
-  const starGeo = new THREE.BufferGeometry();
-  const sp = new Float32Array(420 * 3);
-  for (let i = 0; i < 420; i++) {
-    const a = Math.random() * Math.PI * 2, r = rand(90, 150);
-    sp[i * 3] = Math.cos(a) * r;
-    sp[i * 3 + 1] = rand(38, 110);
-    sp[i * 3 + 2] = Math.sin(a) * r;
+  // clouds drifting over the park
+  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.88 });
+  [[-45, 34, -35, 1.4], [20, 40, -55, 1.9], [55, 33, 20, 1.2], [-20, 38, 45, 1.6], [70, 42, -20, 2.1]].forEach(([x, y, z, s]) => {
+    const grp = new THREE.Group();
+    [[0, 0, 0, 3.2], [2.6, -0.3, 0.4, 2.2], [-2.6, -0.2, -0.3, 2.0], [0.7, 0.9, -0.4, 2.0]].forEach(([sx, sy, sz, r]) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), cloudMat);
+      m.position.set(sx, sy, sz); m.scale.y = 0.55;
+      grp.add(m);
+    });
+    grp.position.set(x, y, z); grp.scale.setScalar(s);
+    scene.add(grp);
+    clouds.push({ grp, speed: rand(0.5, 1.1) });
+  });
+
+  // giant screen above the far stand
+  const screenBox = new THREE.Mesh(new THREE.BoxGeometry(11.6, 4.9, 0.35), darkMat);
+  screenBox.position.set(0, 9.4, -27.4); screenBox.rotation.x = 0.12;
+  scene.add(screenBox);
+  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(11, 4.3), new THREE.MeshBasicMaterial({ map: scoreTex }));
+  screenFace.position.set(0, 9.4, -27.18); screenFace.rotation.x = 0.12;
+  scene.add(screenFace);
+  [-4.6, 4.6].forEach((x) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 7.5, 8), poleMat);
+    leg.position.set(x, 3.8, -27.9);
+    scene.add(leg);
+  });
+
+  // WAS PARK arch sign behind the attacking goal
+  const signMats = [faceMats[0], faceMats[0], edgeMat, edgeMat, edgeMat, edgeMat];
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.1, 11.5), signMats);
+  sign.position.set(28.3, 3.7, 0);
+  scene.add(sign);
+  [-5.2, 5.2].forEach((z) => {
+    const postSign = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 3.6, 8), poleMat);
+    postSign.position.set(28.3, 1.8, z);
+    scene.add(postSign);
+  });
+
+  // trees around the park
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a4a21, roughness: 1 });
+  const leafMats = [0x2e8b47, 0x3aa655, 0x57b26a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+  function tree(x, z, s) {
+    const grp = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * s, 0.3 * s, 1.9 * s, 8), trunkMat);
+    trunk.position.y = 0.95 * s; trunk.castShadow = true;
+    grp.add(trunk);
+    [[0, 2.6, 0, 1.35], [0.8, 2.1, 0.3, 0.95], [-0.8, 2.2, -0.3, 1.0]].forEach(([lx, ly, lz, r], i) => {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(r * s, 12, 10), leafMats[i % leafMats.length]);
+      leaf.position.set(lx * s, ly * s, lz * s);
+      leaf.castShadow = true;
+      grp.add(leaf);
+    });
+    grp.position.set(x, 0, z);
+    scene.add(grp);
   }
-  starGeo.setAttribute("position", new THREE.BufferAttribute(sp, 3));
-  scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xbcd3ff, size: 1.4, sizeAttenuation: true, transparent: true, opacity: 0.8 })));
+  [[-30, -20, 1.2], [30, -20, 1.05], [-30, 20, 1.15], [30, 20, 1.3], [-34, 0, 1.4], [34, -6, 1.2], [-18, -24, 1.0], [18, 24, 1.25], [-29, -8, 0.9], [29, 9, 1.0], [35, 14, 1.35], [-35, -14, 1.1]].forEach(([x, z, s]) => tree(x, z, s));
+
+  // bunting flags along both sidelines
+  const flagGeo = new THREE.BufferGeometry();
+  flagGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-0.55, 0, 0, 0.55, 0, 0, 0, -0.78, 0]), 3));
+  flagGeo.computeVertexNormals();
+  const flagCols = [0x16a34a, 0xf5c518, 0xffffff, 0xd92038, 0x2563eb];
+  const flagMats = flagCols.map((c) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }));
+  [-17.4, 17.4].forEach((sideZ) => {
+    [-26, 0, 26].forEach((x) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 5.2, 8), poleMat);
+      pole.position.set(x, 2.6, sideZ); pole.castShadow = true;
+      scene.add(pole);
+    });
+    let fi = 0;
+    [[-26, 0], [0, 26]].forEach(([x0, x1]) => {
+      for (let x = x0 + 0.9; x < x1; x += 1.7) {
+        const lt = (x - x0) / (x1 - x0);
+        const flag = new THREE.Mesh(flagGeo, flagMats[fi++ % flagMats.length]);
+        flag.position.set(x, 5.05 - Math.sin(lt * Math.PI) * 0.75, sideZ);
+        scene.add(flag);
+      }
+    });
+  });
+
+  // training cones + spare balls in the corner (VR park training vibes)
+  const coneMat = new THREE.MeshStandardMaterial({ color: 0xff6b1a, roughness: 0.8 });
+  for (let i = 0; i < 5; i++) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.75, 12), coneMat);
+    cone.position.set(-19.5 + i * 1.4, 0.38, 18.1);
+    cone.castShadow = true;
+    scene.add(cone);
+  }
+  const spareMat = new THREE.MeshStandardMaterial({ map: ballTex, roughness: 0.55 });
+  [[28.4, 18.6], [29.15, 19.25], [28.8, 18.95]].forEach(([x, z], i) => {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 18, 14), spareMat);
+    b.position.set(x, i === 2 ? 1.0 : BALL_R, z);
+    b.castShadow = true;
+    scene.add(b);
+  });
 }
 
 function buildGoal(side) {
@@ -457,7 +608,23 @@ function createPlayerMesh(kit, idx) {
   return { grp, legL, legR, armL, armR, shirtMat, shortsMat };
 }
 
-function createPlayers() {
+function disposePlayers() {
+  for (const ply of players) {
+    scene.remove(ply.mesh.grp);
+    ply.mesh.grp.traverse((o) => {
+      if (o.isMesh) {
+        o.geometry.dispose();
+        if (o.material && o.material.dispose) o.material.dispose();
+      }
+    });
+  }
+  players.length = 0;
+  youP = null;
+}
+
+function createPlayers(format = G.format) {
+  disposePlayers();
+  const def = FORMATS[format] || FORMATS[2];
   const wasKit = (role) => role === "GK"
     ? { shirt: 0xf5c518, shorts: 0x111111, accent: 0x111111 }
     : { shirt: 0x16c24d, shorts: 0x0b0f0c, accent: 0xffffff };
@@ -465,25 +632,28 @@ function createPlayers() {
     ? { shirt: 0x7c3aed, shorts: 0x111111, accent: 0xffffff }
     : { shirt: OPPONENTS[G.opponent].shirt, shorts: OPPONENTS[G.opponent].shorts, accent: 0xffffff };
 
-  [0, 1].forEach((team) => {
+  const add = (team, i, defn) => {
+    const [role, lx, lz, isYou] = defn;
     const dir = team === 0 ? 1 : -1;
-    FORMATION.forEach(([role, lx, lz], i) => {
-      const kit = team === 0 ? wasKit(role) : oppKit(role);
-      const mesh = createPlayerMesh(kit, team * 5 + i);
-      const p = {
-        team, role, dir, idx: i,
-        home: V3(dir * lx, 0, lz),
-        pos: V3(dir * lx, 0, lz), vel: V3(),
-        facing: dir > 0 ? 0 : Math.PI,
-        phase: Math.random() * 6, aiT: rand(0, 0.3),
-        tackleCd: 0, kickCd: 0, lungeT: 0, lungeDir: V3(), protectT: 0, contest: 0,
-        mesh,
-      };
-      players.push(p);
-    });
-  });
+    const kit = team === 0 ? wasKit(role) : oppKit(role);
+    const mesh = createPlayerMesh(kit, players.length + 1);
+    const ply = {
+      team, role, dir, idx: i, isYou: !!isYou,
+      home: V3(dir * lx, 0, lz),
+      pos: V3(dir * lx, 0, lz), vel: V3(),
+      facing: dir > 0 ? 0 : Math.PI,
+      phase: Math.random() * 6, aiT: rand(0, 0.3),
+      tackleCd: 0, kickCd: 0, lungeT: 0, lungeDir: V3(), protectT: 0, contest: 0,
+      mesh,
+    };
+    players.push(ply);
+    if (isYou) youP = ply;
+  };
+  def.was.forEach((d, i) => add(0, i, d));
+  def.opp.forEach((d, i) => add(1, i, d));
+  if (!youP) youP = players.find((ply) => ply.team === 0 && ply.role !== "GK") || players[0];
 }
-createPlayers();
+createPlayers(G.format);
 
 // markers
 const marker = new THREE.Group();
@@ -508,6 +678,59 @@ const carrierRing = new THREE.Mesh(
 carrierRing.rotation.x = Math.PI / 2; carrierRing.position.y = 0.06;
 carrierRing.visible = false;
 scene.add(carrierRing);
+
+// ---------- First-person legs (VR-style boots you see when looking down) ----------
+const fpLegs = new THREE.Group();
+camera.add(fpLegs);
+const fpSockMat = new THREE.MeshStandardMaterial({ color: 0x16c24d, roughness: 0.85 });
+const fpShortsMat = new THREE.MeshStandardMaterial({ color: 0x0b0f0c, roughness: 0.9 });
+const fpBootMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.35 });
+const fpGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.4 });
+function makeFPLeg(x) {
+  const pivot = new THREE.Group();
+  const shorts = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.155, 0.24, 10), fpShortsMat);
+  shorts.position.y = -0.06;
+  pivot.add(shorts);
+  const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.78, 10), fpSockMat);
+  leg.position.y = -0.48;
+  pivot.add(leg);
+  const boot = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.12, 0.42), fpBootMat);
+  boot.position.set(0, -0.90, -0.28);
+  pivot.add(boot);
+  const toe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.15), fpGoldMat);
+  toe.position.set(0, -0.90, -0.46);
+  pivot.add(toe);
+  pivot.position.set(x, -0.52, -0.55);
+  fpLegs.add(pivot);
+  return pivot;
+}
+const fpLegL = makeFPLeg(-0.30);
+const fpLegR = makeFPLeg(0.30);
+fpLegs.visible = false;
+function triggerKick(power = 1) {
+  kickAnimT = 0.28;
+  kickPower = power;
+}
+function updateFPLegs(dt) {
+  const active = G.camMode === "fp" && (G.mode === "playing" || G.mode === "goal");
+  fpLegs.visible = active;
+  if (!youP) return;
+  if (!active) { kickAnimT = 0; return; }
+  const spd = Math.hypot(youP.vel.x, youP.vel.z);
+  if (spd > 0.4) bobPhase += dt * (3.5 + spd * 1.35);
+  const amp = clamp(spd / 8, 0, 1);
+  let kickSwing = 0;
+  if (kickAnimT > 0) {
+    kickAnimT -= dt;
+    const pr = clamp(1 - Math.max(0, kickAnimT) / 0.28, 0, 1);
+    kickSwing = Math.sin(pr * Math.PI) * 1.3 * kickPower;
+  }
+  const sn = Math.sin(bobPhase);
+  fpLegL.rotation.x = sn * 0.62 * amp - 0.03;
+  fpLegR.rotation.x = -sn * 0.62 * amp + 0.03 + kickSwing;
+  fpLegs.position.y = (G.mode === "goal" && G.celebrateTeam === 0)
+    ? Math.abs(Math.sin(bobPhase * 2)) * 0.12 : 0;
+}
 
 // ---------- Ball ----------
 ball.mesh = new THREE.Mesh(
@@ -596,6 +819,14 @@ function moveToward(p, target, speed, stopDist = 0.5) {
 
 // ---------- Possession actions ----------
 function gainPossession(p) {
+  if (p === youP) { // the human never "owns" the ball: real touches instead
+    ball.owner = null;
+    userControl = true;
+    ball.lastTouch = 0;
+    p.protectT = Math.max(p.protectT, 0.65);
+    p.contest = 0;
+    return;
+  }
   ball.owner = p;
   ball.lastTouch = p.team;
   ball.vel.copy(p.vel);
@@ -605,7 +836,7 @@ function gainPossession(p) {
 function doPass(p) {
   if (ball.owner !== p) return;
   let pdir;
-  if (p === controlled && inputVec.lengthSq() > 0.01) pdir = tmpV.copy(inputVec).normalize();
+  if (p === youP && inputVec.lengthSq() > 0.01) pdir = tmpV.copy(inputVec).normalize();
   else pdir = tmpV.set(Math.cos(p.facing), 0, Math.sin(p.facing));
   let mates = teamPlayers(p.team).filter((m) => m !== p && m.role !== "GK");
   if (!mates.length) mates = teamPlayers(p.team).filter((m) => m !== p);
@@ -615,7 +846,8 @@ function doPass(p) {
     const dist = to.length(); to.normalize();
     const cosA = to.dot(pdir);
     const forward = (m.pos.x - p.pos.x) * p.dir > 0 ? 0.6 : 0;
-    const score = cosA * 3 - dist * 0.03 + forward;
+    const youBonus = m === youP ? (((m.pos.x - p.pos.x) * p.dir > 0) ? 1.6 : 0.4) : 0;
+    const score = cosA * 3 - dist * 0.03 + forward + youBonus;
     if (score > bestScore) { bestScore = score; best = m; }
   }
   if (!best) return;
@@ -636,17 +868,17 @@ function doShoot(p, power) {
   const gk = gkOf(1 - p.team);
   const goalX = p.dir * (FIELD_X + 3);
   let aimZ;
-  if (p === controlled && inputVec.lengthSq() > 0.1) {
-    aimZ = Math.sign(inputVec.z || (Math.random() - 0.5)) * rand(2.8, 3.9);
+  if (p === youP && inputVec.lengthSq() > 0.1) {
+    aimZ = Math.sign(inputVec.z || (Math.random() - 0.5)) * rand(GOAL_HALF - 1.4, GOAL_HALF - 0.55);
   } else {
-    const corner = gk.pos.z > 0 ? -3.3 : 3.3;
+    const corner = gk.pos.z > 0 ? -(GOAL_HALF - 1.05) : (GOAL_HALF - 1.05);
     const err = p.team === 1 ? d.shootErr : 1.5;
     aimZ = corner + rand(-err, err);
   }
-  aimZ = clamp(aimZ, -4.2, 4.2);
+  aimZ = clamp(aimZ, -(GOAL_HALF - 0.35), GOAL_HALF - 0.35);
   const dir = V3(goalX - ball.pos.x, 0, aimZ - ball.pos.z).normalize();
   const pw = clamp(power, 0.3, 1);
-  const speed = 19 + 15 * pw;
+  const speed = 17 + 15 * pw;
   ball.owner = null;
   ball.ignore = p; ball.ignoreT = 0.3;
   ball.vel.set(dir.x * speed, 2.2 + 6.5 * pw, dir.z * speed);
@@ -656,6 +888,7 @@ function doShoot(p, power) {
   Snd.kick(0.7 + pw * 0.5);
 }
 function doTackle(p) {
+  if (p === youP) { userTackle(); return; }
   if (p.tackleCd > 0) return;
   p.tackleCd = 0.75;
   const toBall = V3(ball.pos.x - p.pos.x, 0, ball.pos.z - p.pos.z);
@@ -680,34 +913,150 @@ function doTackle(p) {
     }
   }
 }
-function userAction() { // pass button / K key
-  if (G.mode !== "playing" || !controlled) return;
-  if (ball.owner === controlled) doPass(controlled);
-  else doTackle(controlled);
+function camDirVec() { return V3(Math.cos(camYaw), 0, Math.sin(camYaw)); }
+function facingVec(ply) { return V3(Math.cos(ply.facing), 0, Math.sin(ply.facing)); }
+function ballNearYou(range = 2.3) {
+  return !!youP && !ball.owner && distXZ(youP.pos, ball.pos) < range && ball.pos.y < 2.1;
 }
-function switchPlayer(manual = false) {
-  if (!controlled) return;
-  const sorted = sortedByBall(0, true);
-  if (!sorted.length) return;
-  if (ball.owner && ball.owner.team === 0 && ball.owner.role !== "GK") { controlled = ball.owner; return; }
-  if (manual) {
-    const cur = controlled;
-    const others = sorted.filter((p) => p !== cur);
-    if (others.length) controlled = others[0];
-  } else {
-    controlled = sorted[0];
+
+function updateCamButtons() {
+  document.querySelectorAll(".cam-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.cam === G.camMode);
+  });
+}
+function setCamMode(mode) {
+  G.camMode = mode;
+  updateCamButtons();
+  snapCamera();
+}
+function cycleCamera() {
+  const modes = ["fp", "chase", "broadcast"];
+  const next = modes[(modes.indexOf(G.camMode) + 1) % modes.length];
+  setCamMode(next);
+  const labels = { fp: "VR first-person", chase: "Chase cam", broadcast: "TV broadcast" };
+  say(`Camera: ${labels[next]}`);
+}
+
+function userPass() {
+  if (G.mode !== "playing" || !youP || !ballNearYou(2.6)) return;
+  const mates = teamPlayers(0).filter((m) => m !== youP);
+  if (!mates.length) return;
+  const aimDir = G.camMode === "broadcast"
+    ? (inputVec.lengthSq() > 0.02 ? V3(inputVec.x, 0, inputVec.z).normalize() : facingVec(youP))
+    : camDirVec();
+  let best = null, bestScore = -1e9;
+  for (const m of mates) {
+    const to = tmpV2.set(m.pos.x - ball.pos.x, 0, m.pos.z - ball.pos.z);
+    const dist = to.length(); to.normalize();
+    const cosA = to.dot(aimDir);
+    let score = cosA * 3 - dist * 0.03 + ((m.pos.x - youP.pos.x) > 0 ? 0.5 : 0);
+    if (m.role === "GK" && youP.pos.x > -6) score -= 1.3; // prefer an outfield mate
+    if (m.role !== "GK") score += 0.7;
+    if (score > bestScore) { bestScore = score; best = m; }
   }
+  if (!best) return;
+  const lead = V3(best.pos.x + best.vel.x * 0.28, 0, best.pos.z + best.vel.z * 0.28);
+  const dir = V3(lead.x - ball.pos.x, 0, lead.z - ball.pos.z);
+  const dist = dir.length(); dir.normalize();
+  const speed = clamp(10 + dist * 0.5, 12, 21);
+  ball.ignore = youP; ball.ignoreT = 0.4;
+  ball.vel.set(dir.x * speed, 1.0, dir.z * speed);
+  ball.lastTouch = 0;
+  userControl = false;
+  youP.kickCd = 0.4;
+  triggerKick(0.8);
+  Snd.kick(clamp(dist / 24, 0.35, 1));
+  say("WAS move it around! ⚽");
+}
+
+function userShoot(power) {
+  if (G.mode !== "playing" || !youP || !ballNearYou(2.8)) return;
+  const pw = clamp(power, 0.3, 1);
+  let dir;
+  if (G.camMode === "broadcast") {
+    dir = inputVec.lengthSq() > 0.03 ? V3(inputVec.x, 0, inputVec.z).normalize() : facingVec(youP);
+  } else {
+    dir = camDirVec();
+  }
+  // aim assist: if you are roughly looking at goal, bend it to the far corner
+  const toGoal = V3(FIELD_X - ball.pos.x, 0, -ball.pos.z);
+  const distGoal = toGoal.length(); toGoal.normalize();
+  const cross = dir.x * toGoal.z - dir.z * toGoal.x;
+  const dot = clamp(dir.dot(toGoal), -1, 1);
+  if (Math.acos(dot) < 0.72) {
+    const gk = gkOf(1);
+    let cornerZ;
+    if (Math.abs(cross) < 0.13) cornerZ = gk && gk.pos.z > 0 ? -(GOAL_HALF - 0.85) : (GOAL_HALF - 0.85);
+    else cornerZ = cross > 0 ? -(GOAL_HALF - 0.85) : (GOAL_HALF - 0.85);
+    const aim = V3(FIELD_X + 2 - ball.pos.x, 0, cornerZ - ball.pos.z).normalize();
+    dir.lerp(aim, 0.68).normalize();
+  }
+  const speed = 16.5 + 16 * pw;
+  const vy = distGoal < 16 ? 1.6 + 5.2 * pw : 1 + 3.2 * pw;
+  ball.ignore = youP; ball.ignoreT = 0.45;
+  ball.vel.set(dir.x * speed, vy, dir.z * speed);
+  ball.lastTouch = 0;
+  userControl = false;
+  youP.kickCd = 0.5;
+  G.shots[0]++;
+  triggerKick(1);
+  Snd.kick(0.8 + pw * 0.4);
+  if (pw > 0.45) say("You let it fly! 🚀");
+}
+
+function userTackle() {
+  if (!youP || G.mode !== "playing" || youP.tackleCd > 0) return;
+  youP.tackleCd = 0.7;
+  const target = ball.owner ? ball.owner.pos : ball.pos;
+  const to = V3(target.x - youP.pos.x, 0, target.z - youP.pos.z);
+  const dist = to.length();
+  if (dist > 0.01) to.normalize();
+  youP.lungeDir.copy(to);
+  youP.lungeT = 0.17;
+  triggerKick(0.55);
+  if (ball.owner && ball.owner.team === 1 && dist < 2.5) {
+    const face = G.camMode === "broadcast" ? facingVec(youP) : camDirVec();
+    const front = face.dot(to);
+    const chance = dist < 1.35 ? (front > 0.3 ? 0.85 : 0.65) : (front > 0.3 ? 0.55 : 0.38);
+    if (Math.random() < chance) {
+      const owner = ball.owner;
+      ball.owner = null;
+      ball.ignore = owner; ball.ignoreT = 0.35;
+      if (dist < 1.3) {
+        ball.pos.set(youP.pos.x + to.x * 1.05, BALL_R, youP.pos.z + to.z * 1.05);
+        ball.vel.set(youP.vel.x * 0.7 + to.x * 3, 1.1, youP.vel.z * 0.7 + to.z * 3);
+        userControl = true;
+        youP.protectT = Math.max(youP.protectT, 0.7);
+      } else {
+        ball.vel.set(to.x * 5.5, 1.6, to.z * 5.5);
+      }
+      ball.lastTouch = 0;
+      Snd.kick(0.6);
+      say("Won it back! 🛡️");
+    } else {
+      Snd.kick(0.3);
+    }
+  }
+}
+
+function userAction() { // pass button / K key
+  if (G.mode !== "playing" || !youP) return;
+  if (ballNearYou(2.6)) userPass();
+  else userTackle();
 }
 
 // ---------- AI ----------
 function aiDesired(p) {
   const d = DIFFS[G.difficulty];
   const isOpp = p.team === 1;
-  const runSpeed = isOpp ? d.oppSpeed : 8.0;
-  const sprintSpeed = isOpp ? d.oppSprint : 10.8;
+  const runSpeed = isOpp ? d.oppSpeed : 7.0;
+  const sprintSpeed = isOpp ? d.oppSprint : 9.4;
   const ownGoalX = -p.dir * FIELD_X;
   const atkGoalX = p.dir * FIELD_X;
   const owner = ball.owner;
+  const haveBall = owner ? owner.team === p.team : (p.team === 0 && userControl);
+  const carrierPos = owner ? owner.pos : ball.pos;
+  const carrierVel = owner ? owner.vel : ball.vel;
 
   // --- I have the ball (AI carrier) ---
   if (owner === p) {
@@ -734,8 +1083,8 @@ function aiDesired(p) {
   // --- Goalkeeper ---
   if (p.role === "GK") {
     const gx = ownGoalX + p.dir * 1.7;
-    const gz = clamp(ball.pos.z * 0.62, -4.3, 4.3);
-    if (!owner && distXZ(p.pos, ball.pos) < 6.5) return moveToward(p, ball.pos, 9.5, 0.3);
+    const gz = clamp(ball.pos.z * 0.62, -(GOAL_HALF - 0.3), GOAL_HALF - 0.3);
+    if (!owner && !userControl && distXZ(p.pos, ball.pos) < 6.5) return moveToward(p, ball.pos, 9.5, 0.3);
     if (owner && owner.team !== p.team && distXZ(p.pos, owner.pos) < 9) {
       return moveToward(p, V3((gx + owner.pos.x) / 2, 0, owner.pos.z), 9, 0.4);
     }
@@ -746,12 +1095,12 @@ function aiDesired(p) {
   const sorted = sortedByBall(p.team, true);
   const rank = sorted.indexOf(p);
   const anchor = V3(
-    clamp(p.home.x + ball.pos.x * 0.28, -30, 30),
+    clamp(p.home.x + ball.pos.x * 0.28, -(FIELD_X - 3), FIELD_X - 3),
     0,
-    clamp(p.home.z * 0.45 + ball.pos.z * 0.38, -19, 19)
+    clamp(p.home.z * 0.45 + ball.pos.z * 0.38, -(FIELD_Z - 1.5), FIELD_Z - 1.5)
   );
 
-  if (!owner) {
+  if (!owner && !userControl) {
     // loose ball: nearest two chase the interception point
     if (rank < 2) {
       const pred = V3(ball.pos.x + ball.vel.x * 0.25, 0, ball.pos.z + ball.vel.z * 0.25);
@@ -760,12 +1109,12 @@ function aiDesired(p) {
     return moveToward(p, anchor, runSpeed * 0.85, 0.8);
   }
 
-  if (owner.team === p.team) {
+  if (haveBall) {
     // attacking support
     const push = p.role === "FW" ? 7 : p.role === "MF" ? 4.5 : 2;
-    anchor.x = clamp(anchor.x + p.dir * push, -30, 30);
+    anchor.x = clamp(anchor.x + p.dir * push, -(FIELD_X - 3), FIELD_X - 3);
     if (p.role === "FW") {
-      tmpV.set(atkGoalX * 0.55, 0, clamp(p.home.z * 1.3, -13, 13));
+      tmpV.set(atkGoalX * 0.55, 0, clamp(p.home.z * 1.3, -(FIELD_Z - 2.5), FIELD_Z - 2.5));
       anchor.lerp(tmpV, 0.45);
     }
     return moveToward(p, anchor, runSpeed * 0.92, 0.7);
@@ -773,17 +1122,17 @@ function aiDesired(p) {
 
   // defending
   if (rank === 0) {
-    const tp = V3(owner.pos.x + owner.vel.x * 0.15, 0, owner.pos.z + owner.vel.z * 0.15);
+    const tp = V3(carrierPos.x + carrierVel.x * 0.15, 0, carrierPos.z + carrierVel.z * 0.15);
     return moveToward(p, tp, sprintSpeed, 0.4);
   }
   // goalside shape
-  anchor.x = clamp((p.home.x + ball.pos.x) / 2 - p.dir * 3, -30, 30);
+  anchor.x = clamp((p.home.x + ball.pos.x) / 2 - p.dir * 3, -(FIELD_X - 3), FIELD_X - 3);
   if (rank === 1) anchor.lerp(V3(ball.pos.x, 0, ball.pos.z), 0.35);
   return moveToward(p, anchor, runSpeed * 0.95, 0.7);
 }
 
 function aiCarrierDecisions(p, dt) {
-  if (ball.owner !== p || p === controlled) return;
+  if (ball.owner !== p || p === youP) return;
   p.aiT -= dt;
   const d = DIFFS[G.difficulty];
   if (p.role === "GK") {
@@ -798,6 +1147,10 @@ function aiCarrierDecisions(p, dt) {
   void distGoal;
   const opp = nearestOpp(p);
   const od = distXZ(opp.pos, p.pos);
+  if (p.team === 0 && youP && (youP.pos.x - p.pos.x) * p.dir > 2 && distXZ(p.pos, youP.pos) < 17 && Math.random() < 0.32) {
+    doPass(p);
+    return;
+  }
   const range = p.team === 1 ? d.shootRange : 15;
   if (realDist < range && Math.random() < 0.75) {
     doShoot(p, rand(0.35, 0.7));
@@ -823,24 +1176,36 @@ window.addEventListener("keydown", (e) => {
   if (G.mode !== "playing") return;
   if (e.code === "Space" || e.code === "KeyJ") startShootHold();
   if (e.code === "KeyK" || e.code === "KeyX") userAction();
-  if (e.code === "KeyQ" || e.code === "KeyL") { switchPlayer(true); G.switchT = 0.3; }
+  if (e.code === "KeyC") cycleCamera();
 });
 window.addEventListener("keyup", (e) => {
   keys.delete(e.code);
   if (e.code === "Space" || e.code === "KeyJ") releaseShootHold();
 });
-window.addEventListener("blur", () => { keys.clear(); releaseShootHold(); });
+window.addEventListener("blur", () => {
+  if (G.mode === "playing") togglePause(); // pauses first so a held charge can't fire
+  keys.clear(); releaseShootHold();
+});
 
 function refreshInput() {
-  let x = 0, z = 0;
-  if (keys.has("KeyA") || keys.has("ArrowLeft")) x -= 1;
-  if (keys.has("KeyD") || keys.has("ArrowRight")) x += 1;
-  if (keys.has("KeyW") || keys.has("ArrowUp")) z -= 1;
-  if (keys.has("KeyS") || keys.has("ArrowDown")) z += 1;
-  x += joy.x; z += joy.z;
-  const len = Math.hypot(x, z);
-  if (len > 1) { x /= len; z /= len; }
-  inputVec.set(x, 0, z);
+  let fwd = 0, str = 0;
+  if (keys.has("KeyW") || keys.has("ArrowUp")) fwd += 1;
+  if (keys.has("KeyS") || keys.has("ArrowDown")) fwd -= 1;
+  if (keys.has("KeyA")) str -= 1;
+  if (keys.has("KeyD")) str += 1;
+  if (G.camMode === "broadcast") {
+    if (keys.has("ArrowLeft")) str -= 1;
+    if (keys.has("ArrowRight")) str += 1;
+    fwd -= joy.z; str += joy.x;
+    inputVec.set(str, 0, -fwd);
+  } else {
+    fwd -= joy.z; str += joy.x;
+    const fx = Math.cos(camYaw), fz = Math.sin(camYaw);
+    const rx = -fz, rz = fx;
+    inputVec.set(fx * fwd + rx * str, 0, fz * fwd + rz * str);
+  }
+  const len = inputVec.length();
+  if (len > 1) inputVec.multiplyScalar(1 / len);
 }
 function sprintWanted() {
   return keys.has("ShiftLeft") || keys.has("ShiftRight") || touchSprint;
@@ -849,24 +1214,23 @@ function sprintWanted() {
 function startShootHold() {
   if (shootHeld || G.mode !== "playing") return;
   shootHeld = true;
-  if (controlled && ball.owner === controlled) {
+  if (ballNearYou(2.5)) {
     G.charging = true; G.charge = 0;
     $("shotMeter").style.visibility = "visible";
-  } else if (controlled) {
-    doTackle(controlled);
+  } else {
+    userTackle();
   }
 }
 function releaseShootHold() {
   if (!shootHeld) return;
   shootHeld = false;
-  if (G.charging && controlled && ball.owner === controlled && G.mode === "playing") {
-    doShoot(controlled, 0.3 + G.charge * 0.7);
+  if (G.charging && G.mode === "playing") {
+    userShoot(0.3 + G.charge * 0.7);
   }
   G.charging = false; G.charge = 0;
   $("shotBar").style.width = "0%";
   $("shotMeter").style.visibility = "hidden";
 }
-
 // touch controls
 const isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
 if (isTouch) document.body.classList.add("touch");
@@ -910,8 +1274,47 @@ function bindTouchBtn(id, down, up) {
 }
 bindTouchBtn("btnShoot", startShootHold, releaseShootHold);
 bindTouchBtn("btnPass", userAction);
-bindTouchBtn("btnSwitch", () => { switchPlayer(true); G.switchT = 0.3; });
+bindTouchBtn("btnCamera", () => cycleCamera());
 bindTouchBtn("btnSprint", () => { touchSprint = true; }, () => { touchSprint = false; });
+
+// mouse-drag / touch-drag looking (first-person & chase cameras)
+let lookPointerId = null;
+const lastLook = { x: 0, y: 0 };
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  if (lookPointerId !== null || G.camMode === "broadcast") return;
+  lookPointerId = e.pointerId;
+  lastLook.x = e.clientX; lastLook.y = e.clientY;
+  try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+});
+window.addEventListener("pointermove", (e) => {
+  if (e.pointerId !== lookPointerId) return;
+  const dx = e.clientX - lastLook.x, dy = e.clientY - lastLook.y;
+  lastLook.x = e.clientX; lastLook.y = e.clientY;
+  camYaw += dx * 0.0038;
+  camPitch = clamp(camPitch - dy * 0.0032, -1.05, 0.5);
+  manualLookT = 1.1;
+});
+function lookEnd(e) { if (e.pointerId === lookPointerId) lookPointerId = null; }
+window.addEventListener("pointerup", lookEnd);
+window.addEventListener("pointercancel", lookEnd);
+
+function updateLook(dt) {
+  if (G.mode !== "playing" && G.mode !== "goal") return;
+  if (G.camMode === "broadcast") { manualLookT = 0; return; }
+  let manual = false;
+  if (keys.has("ArrowLeft") || keys.has("KeyQ")) { camYaw -= 2.35 * dt; manual = true; }
+  if (keys.has("ArrowRight") || keys.has("KeyE")) { camYaw += 2.35 * dt; manual = true; }
+  if (manual) manualLookT = 1.1;
+  else manualLookT -= dt;
+  // gentle auto-align while running forward so the view stays readable
+  if (manualLookT <= 0 && youP && inputVec.lengthSq() > 0.04) {
+    const fwdIn = inputVec.x * Math.cos(camYaw) + inputVec.z * Math.sin(camYaw);
+    if (fwdIn > 0.3) {
+      const target = Math.atan2(inputVec.z, inputVec.x);
+      camYaw = lerpAngle(camYaw, target, Math.min(1, dt * 1.7));
+    }
+  }
+}
 
 // ---------- Match flow ----------
 function announce(title, sub = "", dur = 2200) {
@@ -924,13 +1327,24 @@ function announce(title, sub = "", dur = 2200) {
   clearTimeout(a._t);
   a._t = setTimeout(() => a.classList.add("hidden"), dur);
 }
+let tickerTimer = null;
+function say(msg) {
+  const el = $("ticker");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(tickerTimer);
+  tickerTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
 function updateScoreboard() {
   $("scoreWAS").textContent = G.scores[0];
   $("scoreOPP").textContent = G.scores[1];
+  drawScoreScreen();
 }
 function setPossessionLabel() {
   let txt;
-  if (ball.owner) txt = ball.owner.team === 0 ? "WAS have the ball" : `${OPPONENTS[G.opponent].short} have the ball`;
+  if (userControl) txt = "⭐ You have the ball";
+  else if (ball.owner) txt = ball.owner.team === 0 ? "WAS have the ball" : `${OPPONENTS[G.opponent].short} have the ball`;
   else txt = "Loose ball";
   if (txt !== G.lastPossLabel) {
     G.lastPossLabel = txt;
@@ -938,22 +1352,37 @@ function setPossessionLabel() {
   }
 }
 function kickoff(teamWithBall) {
-  for (const p of players) {
-    p.pos.copy(p.home);
-    p.vel.set(0, 0, 0);
-    p.facing = p.dir > 0 ? 0 : Math.PI;
-    p.tackleCd = 0; p.kickCd = 0; p.lungeT = 0; p.contest = 0; p.protectT = 0;
+  if (shootHeld) releaseShootHold();
+  userControl = false;
+  userTouchCd = 0; pokeCd = 0;
+  camYaw = 0; camPitch = -0.52; manualLookT = 0; bobPhase = 0;
+  for (const ply of players) {
+    ply.pos.copy(ply.home);
+    ply.vel.set(0, 0, 0);
+    ply.facing = ply.dir > 0 ? 0 : Math.PI;
+    ply.tackleCd = 0; ply.kickCd = 0; ply.lungeT = 0; ply.contest = 0; ply.protectT = 0;
+    ply.aiT = rand(0.1, 0.4);
   }
   ball.owner = null; ball.ignore = null; ball.ignoreT = 0;
   ball.pos.set(0, BALL_R, 0); ball.vel.set(0, 0, 0);
   ball.lastTouch = teamWithBall;
-  const mf = players.find((p) => p.team === teamWithBall && p.role === "MF");
-  mf.pos.set(-mf.dir * 1.4, 0, 0);
-  gainPossession(mf);
-  if (teamWithBall === 0) controlled = mf;
-  else switchPlayer(true);
+  if (teamWithBall === 0 && youP) {
+    youP.pos.set(-1.1, 0, 0);
+    youP.facing = 0;
+    ball.pos.set(0.15, BALL_R, 0);
+    userControl = true;
+    youP.protectT = 1.2;
+    youP.contest = 0;
+  } else {
+    const carrier = players.find((ply) => ply.team === 1 && ply.role !== "GK");
+    if (carrier) {
+      carrier.pos.set(1.1, 0, 0);
+      carrier.facing = Math.PI;
+      gainPossession(carrier);
+    }
+  }
+  snapCamera();
 }
-
 function startMatch() {
   Snd.init();
   G.scores = [0, 0]; G.shots = [0, 0]; G.possTime = [0, 0];
@@ -967,8 +1396,9 @@ function startMatch() {
   $("endMenu").classList.add("hidden");
   $("hud").classList.remove("hidden");
   if (isTouch) $("touchControls").classList.remove("hidden");
-  camLook.set(0, 0, 0);
-  camera.position.set(2, 26, 38);
+  camLookSmooth.set(0, 0, 0);
+  snapCamera();
+  updateCamButtons();
   announce("KICK OFF", `WAS vs ${OPPONENTS[G.opponent].name}`, 1800);
   Snd.whistle(1);
   setPossessionLabel();
@@ -986,6 +1416,8 @@ function onGoal(scoringTeam) {
   else announce("GOAL…", `${opp.short} score · WAS ${G.scores[0]} – ${G.scores[1]}`);
   Snd.whistle(1);
   Snd.cheer();
+  Snd.horn();
+  say(scoringTeam === 0 ? "WAS Park erupts! 🔥" : "They nick one… hit back! 💪");
   spawnConfetti(ball.pos.clone());
   setPossessionLabel();
 }
@@ -1030,6 +1462,7 @@ function quitToMenu() {
   $("menu").classList.remove("hidden");
   kickoff(0);
   ball.owner = null;
+  userControl = false;
   ball.pos.set(0, BALL_R, 0);
 }
 
@@ -1117,26 +1550,35 @@ function stepBallOwned(dt) {
 }
 
 function checkPickups() {
-  if (ball.owner || G.mode !== "playing") return;
+  if (ball.owner || userControl || G.mode !== "playing") return;
   let best = null, bd = 1e9;
-  for (const p of players) {
-    if (p === ball.ignore && ball.ignoreT > 0) continue;
-    if (p.kickCd > 0 && p === ball.ignore) continue;
-    const reach = p.role === "GK" ? 1.3 : 1.0;
-    const d = distXZ(p.pos, ball.pos);
-    if (d < reach && d < bd) { bd = d; best = p; }
+  for (const ply of players) {
+    if (ply === youP) continue; // the human traps the ball with real touches
+    if (ply === ball.ignore && ball.ignoreT > 0) continue;
+    const reach = ply.role === "GK" ? 1.3 : 1.0;
+    const d = distXZ(ply.pos, ball.pos);
+    if (d < reach && d < bd) { bd = d; best = ply; }
   }
   if (!best) return;
   if (ball.pos.y > 1.8) return;
+  // don't let a CPU mate steal a pass that is rolling to the human
+  if (best.team === 0 && youP) {
+    const yourD = distXZ(youP.pos, ball.pos);
+    if (yourD < bd - 0.8) {
+      const toYou = tmpV.set(youP.pos.x - ball.pos.x, 0, youP.pos.z - ball.pos.z).normalize();
+      if (ball.vel.x * toYou.x + ball.vel.z * toYou.z > 0) return;
+    }
+  }
   const speed = ball.vel.length();
-  if (speed > 15 && best.role !== "GK") {
-    // block / deflect
+  if (speed > 16) {
+    // block / parry a hot ball instead of catching it
     const nx = (ball.pos.x - best.pos.x) / (bd || 1);
     const nz = (ball.pos.z - best.pos.z) / (bd || 1);
     const vn = ball.vel.x * nx + ball.vel.z * nz;
     if (vn < 0) {
-      ball.vel.x -= 1.6 * vn * nx;
-      ball.vel.z -= 1.6 * vn * nz;
+      const restitution = best.role === "GK" ? 1.15 : 1.6;
+      ball.vel.x -= restitution * vn * nx;
+      ball.vel.z -= restitution * vn * nz;
       ball.vel.y = Math.abs(ball.vel.y) * 0.3 + 2;
       ball.lastTouch = best.team;
       ball.ignore = best; ball.ignoreT = 0.25;
@@ -1146,16 +1588,45 @@ function checkPickups() {
   }
   gainPossession(best);
 }
-
 function contestSteals(dt) {
+  if (G.mode !== "playing") return;
+  // CPU pressure can poke the ball away from the human after sustained contact
+  if (userControl && youP) {
+    if (youP.protectT > 0) { youP.contest = 0; return; }
+    let thief = null, td = 1e9;
+    for (const ply of players) {
+      if (ply.team !== 1 || ply.role === "GK") continue;
+      const d = distXZ(ply.pos, youP.pos);
+      if (d < td) { td = d; thief = ply; }
+    }
+    if (thief && td < 1.35) {
+      youP.contest += dt * DIFFS[G.difficulty].stealRate;
+      if (youP.contest >= 1) {
+        const dx = ball.pos.x - thief.pos.x, dz = ball.pos.z - thief.pos.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        userControl = false;
+        ball.vel.set((dx / dl) * 5, 1.6, (dz / dl) * 5);
+        ball.lastTouch = 1;
+        ball.ignore = youP; ball.ignoreT = 0.4;
+        youP.contest = 0;
+        youP.protectT = 0.7;
+        triggerKick(0.5);
+        Snd.kick(0.5);
+        say("Dispossessed! Careful… 😬");
+      }
+    } else {
+      youP.contest = Math.max(0, youP.contest - dt * 1.6);
+    }
+    return;
+  }
   if (!ball.owner) return;
   const carrier = ball.owner;
   if (carrier.protectT > 0) { carrier.contest = 0; return; }
   let thief = null, td = 1e9;
-  for (const p of players) {
-    if (p.team === carrier.team) continue;
-    const d = distXZ(p.pos, carrier.pos);
-    if (d < td) { td = d; thief = p; }
+  for (const ply of players) {
+    if (ply.team === carrier.team || ply === youP) continue;
+    const d = distXZ(ply.pos, carrier.pos);
+    if (d < td) { td = d; thief = ply; }
   }
   if (thief && td < 1.35) {
     const rate = thief.team === 1 ? DIFFS[G.difficulty].stealRate : 0.95;
@@ -1174,7 +1645,6 @@ function contestSteals(dt) {
     carrier.contest = Math.max(0, carrier.contest - dt * 1.6);
   }
 }
-
 function separatePlayers() {
   for (let i = 0; i < players.length; i++) {
     for (let j = i + 1; j < players.length; j++) {
@@ -1184,33 +1654,38 @@ function separatePlayers() {
       if (d > 0.001 && d < min) {
         const push = ((min - d) / 2);
         const nx = dx / d, nz = dz / d;
-        a.pos.x -= nx * push; a.pos.z -= nz * push;
-        b.pos.x += nx * push; b.pos.z += nz * push;
+        const pushOther = (a === youP || b === youP) ? push * 2 : push;
+        if (a !== youP) { a.pos.x -= nx * pushOther; a.pos.z -= nz * pushOther; }
+        if (b !== youP) { b.pos.x += nx * pushOther; b.pos.z += nz * pushOther; }
       }
     }
   }
 }
 
 function userDesiredVelocity(dt) {
-  const sprint = sprintWanted() && inputVec.lengthSq() > 0.01;
-  let speed = 8.8;
-  if (sprint && G.stamina > 1) {
-    speed = 12.6;
-    G.stamina = Math.max(0, G.stamina - 27 * dt);
+  let speed = 6.4;
+  const moving = inputVec.lengthSq() > 0.01;
+  if (sprintWanted() && moving && G.stamina > 1) {
+    speed = 9.6;
+    G.stamina = Math.max(0, G.stamina - 24 * dt);
   } else {
     G.stamina = Math.min(100, G.stamina + 16 * dt);
   }
-  if (ball.owner === controlled) speed *= 0.94;
-  return V3(inputVec.x * speed, 0, inputVec.z * speed);
+  if (G.charging) speed *= 0.45;
+  else if (userControl) speed *= 0.96;
+  const len = inputVec.length();
+  if (len < 0.01) return V3();
+  const scale = speed * clamp(len, 0, 1);
+  return V3((inputVec.x / len) * scale, 0, (inputVec.z / len) * scale);
 }
-
 function updatePlayer(p, dt) {
   let desired;
-  if (p === controlled && G.mode === "playing") desired = userDesiredVelocity(dt);
+  if (p === youP && G.mode === "playing") desired = userDesiredVelocity(dt);
   else desired = aiDesired(p);
 
   if (p.lungeT > 0) {
-    desired = V3(p.lungeDir.x * 15.5, 0, p.lungeDir.z * 15.5);
+    const lungeSpeed = p === youP ? 13 : 15.5;
+    desired = V3(p.lungeDir.x * lungeSpeed, 0, p.lungeDir.z * lungeSpeed);
     p.lungeT -= dt;
   }
   const k = Math.min(1, dt * 9);
@@ -1223,6 +1698,7 @@ function updatePlayer(p, dt) {
   const spd = Math.hypot(p.vel.x, p.vel.z);
   let targetFacing = p.facing;
   if (spd > 0.8) targetFacing = Math.atan2(p.vel.z, p.vel.x);
+  else if (p === youP) targetFacing = G.camMode === "broadcast" ? p.facing : camYaw;
   else if (p.role === "GK") targetFacing = Math.atan2(ball.pos.z - p.pos.z, ball.pos.x - p.pos.x);
   p.facing = lerpAngle(p.facing, targetFacing, Math.min(1, dt * 10));
 
@@ -1257,8 +1733,150 @@ function updateVisuals(p, dt, t) {
   p.mesh.grp.rotation.y = -p.facing;
 }
 
+function updateUserTouch(dt) {
+  if (!youP || G.mode !== "playing") return;
+  if (userTouchCd > 0) userTouchCd -= dt;
+  if (pokeCd > 0) pokeCd -= dt;
+  const sprinting = sprintWanted() && inputVec.lengthSq() > 0.05 && G.stamina > 1;
+  const speedYou = Math.hypot(youP.vel.x, youP.vel.z);
+
+  if (ball.owner) {
+    if (ball.owner.team === 1) {
+      userControl = false;
+      // shoulder-to-shoulder poke: run into the carrier / ball to knock it loose
+      if (pokeCd <= 0 && distXZ(youP.pos, ball.pos) < 1.5) {
+        pokeCd = 0.55;
+        const toBall = V3(ball.pos.x - youP.pos.x, 0, ball.pos.z - youP.pos.z).normalize();
+        const face = G.camMode === "broadcast" ? facingVec(youP) : camDirVec();
+        const front = face.dot(toBall);
+        const chance = 0.36 + (front > 0.45 ? 0.3 : 0) + (sprinting ? 0.12 : 0);
+        if (Math.random() < chance) {
+          const owner = ball.owner;
+          ball.owner = null;
+          ball.ignore = owner; ball.ignoreT = 0.35;
+          ball.vel.set(toBall.x * 6.5 + youP.vel.x * 0.3, 1.5, toBall.z * 6.5 + youP.vel.z * 0.3);
+          ball.lastTouch = 0;
+          triggerKick(0.7);
+          Snd.kick(0.6);
+          say("Poked it away! ⚽");
+        }
+      }
+    } else {
+      userControl = false;
+    }
+    return;
+  }
+
+  const d = distXZ(youP.pos, ball.pos);
+  const toBall = V3(ball.pos.x - youP.pos.x, 0, ball.pos.z - youP.pos.z);
+  const toLen = toBall.length() || 1;
+  toBall.multiplyScalar(1 / toLen);
+  const moveDir = speedYou > 0.7
+    ? V3(youP.vel.x / speedYou, 0, youP.vel.z / speedYou)
+    : (G.camMode === "broadcast" ? facingVec(youP) : camDirVec());
+  const frontDot = moveDir.dot(toBall);
+  const inFront = frontDot > -0.25 || d < 1.0;
+
+  if (!userControl) {
+    const trapSpeed = sprinting ? 8.5 : 6.4;
+    if (d < 1.55 && ball.pos.y < 1.45 && inFront && ball.vel.length() < trapSpeed
+      && !(ball.ignore === youP && ball.ignoreT > 0)) {
+      userControl = true;
+      youP.protectT = Math.max(youP.protectT, 0.65);
+      youP.contest = 0;
+    }
+  } else if (d > 2.4 || ball.pos.y > 2.2) {
+    userControl = false;
+  }
+
+  // physical body touch: knock the ball ahead when you run into it
+  if (d < PLAYER_R + BALL_R + 0.05 && ball.pos.y < 1.55) {
+    ball.pos.x = youP.pos.x + toBall.x * (PLAYER_R + BALL_R);
+    ball.pos.z = youP.pos.z + toBall.z * (PLAYER_R + BALL_R);
+    if (userTouchCd <= 0) {
+      const rel = (youP.vel.x - ball.vel.x) * toBall.x + (youP.vel.z - ball.vel.z) * toBall.z;
+      if (rel > 0.6) {
+        ball.vel.set(
+          youP.vel.x * 1.12 + toBall.x * (1.8 + speedYou * 0.4),
+          Math.max(ball.vel.y, sprinting ? 1.4 : 0.5),
+          youP.vel.z * 1.12 + toBall.z * (1.8 + speedYou * 0.4)
+        );
+        ball.lastTouch = 0;
+        userTouchCd = 0.18;
+        triggerKick(0.45);
+        Snd.kick(0.22 + speedYou * 0.03);
+      }
+    }
+  }
+
+  // soft dribble control: keep the ball glued-ish just in front of your run
+  if (userControl) {
+    const dirVec = speedYou > 0.7
+      ? V3(youP.vel.x / speedYou, 0, youP.vel.z / speedYou)
+      : (G.camMode === "broadcast" ? facingVec(youP) : camDirVec());
+    const ahead = sprinting ? 1.3 : 0.92;
+    const tx = youP.pos.x + dirVec.x * ahead;
+    const tz = youP.pos.z + dirVec.z * ahead;
+    ball.vel.x += (tx - ball.pos.x) * dt * 7;
+    ball.vel.z += (tz - ball.pos.z) * dt * 7;
+    const hs = Math.hypot(ball.vel.x, ball.vel.z);
+    const cap = sprinting ? 10 : 7.2;
+    if (hs > cap) { ball.vel.x *= cap / hs; ball.vel.z *= cap / hs; }
+    if (ball.pos.y > BALL_R) {
+      ball.vel.y -= dt * 10;
+      if (ball.vel.y < 0) ball.vel.y *= Math.max(0, 1 - dt * 8);
+    }
+  }
+}
+
+function updateMatchNow() {
+  const cross = $("crosshair");
+  const playing = G.mode === "playing" || G.mode === "goal";
+  if (cross) cross.classList.toggle("hidden", !(playing && G.camMode === "fp"));
+
+  const arrow = $("ballArrow");
+  if (arrow) {
+    if (!playing || !youP || G.camMode === "broadcast") {
+      arrow.classList.add("hidden");
+    } else {
+      const d = distXZ(youP.pos, ball.pos);
+      let rel = Math.atan2(ball.pos.z - youP.pos.z, ball.pos.x - youP.pos.x) - camYaw;
+      rel = ((rel + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      if (d > 3 && Math.abs(rel) > 0.45) {
+        arrow.classList.remove("hidden");
+        const icon = $("ballArrowIcon");
+        if (icon) icon.style.transform = `rotate(${(rel * 180 / Math.PI - 90).toFixed(0)}deg)`;
+        const distEl = $("ballDist");
+        const txt = `${Math.round(d)}m`;
+        if (distEl && distEl.textContent !== txt) distEl.textContent = txt;
+      } else {
+        arrow.classList.add("hidden");
+      }
+    }
+  }
+
+  let prompt = "";
+  if (G.mode === "playing" && youP) {
+    if (G.charging) prompt = "Release SPACE to shoot! 🎯";
+    else if (userControl) prompt = "⚽ SPACE shoot · K pass";
+    else if (ball.owner && ball.owner.team === 1 && distXZ(youP.pos, ball.owner.pos) < 5) prompt = "🛡️ K tackle — win it back!";
+    else if (!ball.owner) prompt = "🏃 Chase the ball";
+    else if (ball.owner.team === 0) prompt = "📣 Your mate has it — get open!";
+    else prompt = "🎥 WAS Park is watching…";
+  }
+  if (prompt !== G.lastPrompt) {
+    G.lastPrompt = prompt;
+    const el = $("prompt");
+    if (el) {
+      el.textContent = prompt;
+      el.classList.toggle("hidden", !prompt);
+    }
+  }
+}
+
 function stepGame(dt) {
   refreshInput();
+  updateLook(dt);
   G.elapsed += dt;
 
   // clock display (0–90')
@@ -1277,24 +1895,13 @@ function stepGame(dt) {
     stepBallOwned(dt);
     G.possTime[ball.owner.team] += dt;
   } else {
+    if (userControl) G.possTime[0] += dt;
     stepBallFree(dt);
     checkPickups();
   }
   if (ball.ignoreT > 0) ball.ignoreT -= dt;
+  updateUserTouch(dt);
   contestSteals(dt);
-
-  // auto player switching
-  G.switchT -= dt;
-  if (controlled && ball.owner !== controlled && G.switchT <= 0 && !G.charging) {
-    const sorted = sortedByBall(0, true);
-    if (sorted.length) {
-      const curD = distXZ(controlled.pos, ball.pos);
-      const bestD = distXZ(sorted[0].pos, ball.pos);
-      const ownerIsMate = ball.owner && ball.owner.team === 0 && ball.owner.role !== "GK";
-      if (ownerIsMate) controlled = ball.owner;
-      else if (bestD < curD - 2.5 || controlled.role === "GK") controlled = sorted[0];
-    }
-  }
 
   // shot charging
   if (G.charging) {
@@ -1310,6 +1917,7 @@ function stepGame(dt) {
   }
 
   setPossessionLabel();
+  updateMatchNow();
   $("staminaBar").style.width = G.stamina.toFixed(0) + "%";
 }
 
@@ -1326,8 +1934,8 @@ function drawRadar() {
   c.beginPath(); c.arc(W / 2, H / 2, 14, 0, Math.PI * 2); c.stroke();
   for (const p of players) {
     c.fillStyle = p.team === 0 ? "#22c55e" : "#f43f5e";
-    c.beginPath(); c.arc(mx(p.pos.x), mz(p.pos.z), p === controlled ? 4.5 : 3.2, 0, Math.PI * 2); c.fill();
-    if (p === controlled) {
+    c.beginPath(); c.arc(mx(p.pos.x), mz(p.pos.z), p === youP ? 4.5 : 3.2, 0, Math.PI * 2); c.fill();
+    if (p === youP) {
       c.strokeStyle = "#f5c518"; c.lineWidth = 1.6;
       c.beginPath(); c.arc(mx(p.pos.x), mz(p.pos.z), 6.5, 0, Math.PI * 2); c.stroke();
     }
@@ -1336,29 +1944,98 @@ function drawRadar() {
   c.beginPath(); c.arc(mx(ball.pos.x), mz(ball.pos.z), 3, 0, Math.PI * 2); c.fill();
 }
 
-// ---------- Camera ----------
+// ---------- Camera (VR first-person / chase / TV broadcast) ----------
 let shake = 0;
+function setFov(target, dt) {
+  const nf = camera.fov + (target - camera.fov) * Math.min(1, dt * 5);
+  if (Math.abs(nf - camera.fov) > 0.01) {
+    camera.fov = nf;
+    camera.updateProjectionMatrix();
+  }
+}
+function snapCamera() {
+  if (!youP) { camPosSmooth.copy(camera.position); return; }
+  if (G.camMode === "fp") {
+    const dir = camDirVec();
+    camera.position.set(youP.pos.x + dir.x * 0.25, 1.62, youP.pos.z + dir.z * 0.25);
+    camera.rotation.set(camPitch, -camYaw - Math.PI / 2, 0);
+    camera.fov = 68;
+  } else if (G.camMode === "chase") {
+    const dir = camDirVec();
+    camera.position.set(youP.pos.x - dir.x * 7.4, 3.25, youP.pos.z - dir.z * 7.4);
+    const look = V3(youP.pos.x + dir.x * 4.6, 1.25, youP.pos.z + dir.z * 4.6);
+    camera.lookAt(look);
+    camLookSmooth.copy(look);
+    camera.fov = 60;
+  } else {
+    camera.position.set(clamp(ball.pos.x * 0.55, -15, 15), 25, 35);
+    const look = V3(ball.pos.x * 0.7, 0, ball.pos.z * 0.3);
+    camera.lookAt(look);
+    camLookSmooth.copy(look);
+    camera.fov = 52;
+  }
+  camera.updateProjectionMatrix();
+  camPosSmooth.copy(camera.position);
+}
 function updateCamera(dt, t) {
   if (G.mode === "menu") {
+    if (youP) youP.mesh.grp.visible = true;
+    setFov(55, dt);
     const a = t * 0.07;
-    camera.position.set(Math.sin(a) * 40, 21, Math.cos(a) * 40);
+    camera.position.set(Math.sin(a) * 38, 20, Math.cos(a) * 38);
     camera.lookAt(0, 0, 0);
-    camLook.set(0, 0, 0);
+    camPosSmooth.copy(camera.position);
+    camLookSmooth.set(0, 0, 0);
     return;
   }
-  const tx = clamp(ball.pos.x * 0.6, -15, 15);
+  if (!youP) return;
+  youP.mesh.grp.visible = G.camMode !== "fp";
+
+  if (G.camMode === "fp") {
+    setFov(68, dt);
+    const spd = Math.hypot(youP.vel.x, youP.vel.z);
+    const bob = spd > 0.5 ? Math.abs(Math.sin(bobPhase)) * 0.07 : Math.sin(t * 2) * 0.015;
+    const celebrate = (G.mode === "goal" && G.celebrateTeam === 0) ? Math.abs(Math.sin(t * 8)) * 0.3 : 0;
+    const dir = camDirVec();
+    tmpV.set(youP.pos.x + dir.x * 0.25, 1.62 + bob + celebrate, youP.pos.z + dir.z * 0.25);
+    if (camera.position.distanceTo(tmpV) > 14) camera.position.copy(tmpV);
+    else camera.position.lerp(tmpV, 1 - Math.exp(-30 * dt));
+    camera.rotation.set(camPitch + (celebrate > 0 ? 0.06 : 0), -camYaw - Math.PI / 2, 0);
+    camPosSmooth.copy(camera.position);
+    camLookSmooth.copy(youP.pos);
+    return;
+  }
+
+  if (G.camMode === "chase") {
+    setFov(60, dt);
+    const dir = camDirVec();
+    tmpV.set(youP.pos.x - dir.x * 7.4, 3.25, youP.pos.z - dir.z * 7.4);
+    if (camPosSmooth.distanceTo(tmpV) > 18) camPosSmooth.copy(tmpV);
+    camPosSmooth.lerp(tmpV, 1 - Math.exp(-6 * dt));
+    camera.position.copy(camPosSmooth);
+    tmpV2.set(youP.pos.x + dir.x * 4.6, 1.25, youP.pos.z + dir.z * 4.6);
+    if (distXZ(youP.pos, ball.pos) < 20) tmpV2.lerp(ball.pos, 0.22);
+    camLookSmooth.lerp(tmpV2, 1 - Math.exp(-8 * dt));
+    camera.lookAt(camLookSmooth);
+    return;
+  }
+
+  // TV broadcast
+  setFov(52, dt);
+  const tx = clamp(ball.pos.x * 0.55, -15, 15);
   const tz = clamp(ball.pos.z * 0.3, -8, 8);
-  tmpV.set(tx * 0.8, 25.5, 36);
-  const k = 1 - Math.exp(-2.6 * dt);
-  camera.position.lerp(tmpV, k);
+  tmpV.set(tx * 0.8, 25, 35);
+  if (camPosSmooth.distanceTo(tmpV) > 20) camPosSmooth.copy(tmpV);
+  camPosSmooth.lerp(tmpV, 1 - Math.exp(-2.6 * dt));
+  camera.position.copy(camPosSmooth);
   tmpV2.set(tx, 0, tz);
-  camLook.lerp(tmpV2, 1 - Math.exp(-3.5 * dt));
+  camLookSmooth.lerp(tmpV2, 1 - Math.exp(-3.5 * dt));
   if (G.mode === "goal") {
     shake = Math.max(0, shake - dt * 1.4);
     camera.position.x += rand(-1, 1) * shake * 0.25;
     camera.position.y += rand(-1, 1) * shake * 0.2;
   } else shake = 0.6;
-  camera.lookAt(camLook);
+  camera.lookAt(camLookSmooth);
 }
 
 // ---------- Main loop ----------
@@ -1394,12 +2071,19 @@ function loop() {
 
   for (const p of players) updateVisuals(p, dt, t);
   updateConfetti(dt);
+  updateFPLegs(dt);
+  for (const cl of clouds) {
+    cl.grp.position.x += cl.speed * dt;
+    if (cl.grp.position.x > 115) cl.grp.position.x = -115;
+  }
+  crowdTex.offset.x = (t * 0.008) % 1;
+  updateMatchNow();
   updateCamera(dt, t);
 
   // markers
-  if (controlled && (G.mode === "playing" || G.mode === "goal")) {
+  if (youP && G.camMode !== "fp" && (G.mode === "playing" || G.mode === "goal")) {
     marker.visible = true;
-    marker.position.set(controlled.pos.x, 0, controlled.pos.z);
+    marker.position.set(youP.pos.x, 0, youP.pos.z);
     markerCone.position.y = 3.05 + Math.sin(t * 5) * 0.16;
     markerCone.rotation.y = Math.PI / 4 + t * 1.5;
   } else marker.visible = false;
@@ -1443,6 +2127,16 @@ function applyOpponent(idx) {
 }
 setupRow("durationRow", (v) => { G.duration = v; });
 setupRow("difficultyRow", (v) => { G.difficulty = v; });
+setupRow("formatRow", (v) => {
+  G.format = v;
+  createPlayers(v);
+  applyOpponent(G.opponent);
+  kickoff(0);
+  ball.owner = null;
+  userControl = false;
+  ball.pos.set(0, BALL_R, 0);
+  ball.vel.set(0, 0, 0);
+});
 setupRow("opponentRow", (v) => { applyOpponent(v); });
 
 $("startBtn").addEventListener("click", (e) => { startMatch(); e.currentTarget.blur(); });
@@ -1453,6 +2147,9 @@ $("restartBtn").addEventListener("click", () => startMatch());
 $("quitBtn").addEventListener("click", () => quitToMenu());
 $("pauseBtn").addEventListener("click", () => togglePause());
 $("muteBtn").addEventListener("click", () => Snd.setMuted(!Snd.muted));
+document.querySelectorAll(".cam-btn").forEach((btn) => {
+  btn.addEventListener("click", () => { setCamMode(btn.dataset.cam); btn.blur(); });
+});
 
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -1463,7 +2160,10 @@ window.addEventListener("resize", () => {
 // init demo scene behind menu
 kickoff(0);
 ball.owner = null;
+userControl = false;
 ball.pos.set(0, BALL_R, 0);
-controlled = players.find((p) => p.team === 0 && p.role === "MF");
+ball.vel.set(0, 0, 0);
+updateCamButtons();
 applyOpponent(0);
+drawScoreScreen();
 loop();
