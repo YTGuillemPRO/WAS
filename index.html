@@ -4,19 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#071422">
-  <meta name="description" content="Neon Football: dos personatges 3D animats, una pilota amb física avançada i dues porteries.">
-  <title>Neon Football · 3D</title>
+  <meta name="description" content="Neon Football VR: una experiència immersiva de futbol 3D amb dos personatges, física avançada i dues porteries.">
+  <title>Neon Football · VR</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="app">
     <header class="topbar">
       <div class="intro">
-        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> NEON FOOTBALL · 3D</p>
-        <h1>EL TEU CAMP.<br><span>EL TEU ESTIL.</span></h1>
-        <p class="subtitle">Dos jugadors, una pilota i dues porteries. Entra al partit.</p>
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> NEON FOOTBALL · VR</p>
+        <h1>EL TEU CAMP.<br><span>EL TEU PARTIT.</span></h1>
+        <p class="subtitle">Una experiència immersiva de futbol 3D. Mira, mou-te i marca.</p>
       </div>
       <div class="top-actions">
+        <button class="vr-button" id="viewButton" type="button" aria-pressed="true">
+          <span aria-hidden="true">◉</span> Càmera TV
+        </button>
+        <button class="xr-button" id="xrButton" type="button" hidden>Entra en VR</button>
         <label class="quality-control" for="qualitySelect">
           <span>Qualitat</span>
           <select id="qualitySelect" aria-label="Qualitat gràfica">
@@ -34,19 +38,21 @@
 
     <section class="game-card" aria-label="Joc 3D de futbol">
       <div class="game-frame" id="gameFrame">
-        <canvas id="gameCanvas" tabindex="0" aria-label="Camp 3D de futbol. Mou el teu personatge amb les fletxes o WASD i pateja la pilota amb l'espai.">
+        <canvas id="gameCanvas" tabindex="0" aria-label="Camp 3D de futbol en mode VR. Mou-te amb WASD, mira arrossegant el ratolí o la pantalla i pateja amb l'espai.">
           El teu navegador no pot mostrar el joc 3D.
         </canvas>
         <div class="hud">
           <div class="game-badge">
             <span class="live-dot" aria-hidden="true"></span>
-            <span id="gameStatus" aria-live="polite">A punt per jugar en 3D</span>
+            <span id="gameStatus" aria-live="polite">A punt per jugar en VR</span>
             <span class="score-display" id="scoreDisplay">Gols: 0</span>
           </div>
           <div class="team-legend" aria-label="Equip de jugadors">
             <span><i class="team-dot player-dot" aria-hidden="true"></i>TU · 7</span>
             <span><i class="team-dot teammate-dot" aria-hidden="true"></i>NICO · 10</span>
           </div>
+          <div class="vr-crosshair" id="vrCrosshair" aria-hidden="true">+</div>
+          <div class="vr-help" id="vrHelp">Arrossega per mirar · Q / E per girar</div>
         </div>
         <div class="canvas-hint" aria-hidden="true">WASD <span>+</span> ESPAI</div>
       </div>
@@ -56,6 +62,7 @@
           <span><kbd>WASD</kbd> o <kbd>← ↑ ↓ →</kbd> per moure't</span>
           <span><kbd>Espai</kbd> per patejar</span>
           <span><kbd>R</kbd> per reiniciar</span>
+          <span class="vr-instruction"><kbd>Arrossega</kbd> per mirar en VR</span>
         </div>
         <button class="kick-button" id="kickButton" type="button">Pateja la pilota <span aria-hidden="true">→</span></button>
       </div>
@@ -71,7 +78,7 @@
       <button class="touch-kick" id="touchKickButton" type="button">Pateja</button>
     </div>
 
-    <p class="footnote">Física avançada · dos personatges animats · qualitat adaptativa.</p>
+    <p class="footnote">Vista VR · física avançada · dos personatges animats · qualitat adaptativa.</p>
   </main>
   <script type="module" src="game.js"></script>
 </body>

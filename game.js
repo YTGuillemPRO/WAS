@@ -5,6 +5,8 @@ const frame = document.getElementById("gameFrame");
 const status = document.getElementById("gameStatus");
 const scoreDisplay = document.getElementById("scoreDisplay");
 const qualitySelect = document.getElementById("qualitySelect");
+const viewButton = document.getElementById("viewButton");
+const xrButton = document.getElementById("xrButton");
 
 const FIELD_X = 10;
 const FIELD_Z = 7;
@@ -31,6 +33,11 @@ let currentPixelRatio = 1;
 let qualitySampleTime = 0;
 let qualitySampleFrames = 0;
 let lowFpsStreak = 0;
+let vrMode = true;
+let xrSession = null;
+let viewModeBeforeXR = false;
+const xrMove = { forward: 0, strafe: 0 };
+let xrTurn = 0;
 
 let renderer;
 try {
@@ -40,6 +47,10 @@ try {
   status.textContent = "WebGL no està disponible";
   console.error(error);
   throw error;
+}
+if (renderer.xr) {
+  renderer.xr.enabled = true;
+  if (renderer.xr.setReferenceSpaceType) renderer.xr.setReferenceSpaceType("local-floor");
 }
 renderer.setPixelRatio(1);
 renderer.shadowMap.enabled = false;
@@ -53,8 +64,14 @@ scene.background = new THREE.Color(0x071422);
 scene.fog = new THREE.Fog(0x071422, 30, 68);
 
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 120);
+const cameraRig = new THREE.Group();
+scene.add(cameraRig);
+cameraRig.add(camera);
 camera.position.set(13, 11, 16);
 camera.lookAt(0, 0.7, 0);
+
+const viewFacing = new THREE.Vector3(1, 0, 0);
+const viewDirection = new THREE.Vector3(1, 0, 0);
 
 const hemisphere = new THREE.HemisphereLight(0xb9d7ff, 0x123b27, 1.9);
 scene.add(hemisphere);
@@ -513,6 +530,43 @@ function createFootballer(options) {
   return { group, parts, ring, label };
 }
 
+// Desktop VR hands and optional WebXR controller models share the same camera rig.
+const vrHands = new THREE.Group();
+camera.add(vrHands);
+const vrSkin = material(0xf2bd91);
+const vrSleeve = material(0xff6b4a);
+[-1, 1].forEach((side) => {
+  const hand = new THREE.Group();
+  hand.position.set(side * 0.32, -0.32, -0.62);
+  const palm = addMesh(hand, new THREE.SphereGeometry(0.085, 8, 6), vrSkin);
+  palm.scale.set(1, 0.75, 1.25);
+  palm.castShadow = false;
+  const sleeve = addMesh(hand, new THREE.BoxGeometry(0.13, 0.13, 0.28), vrSleeve, 0, -0.08, 0.18);
+  sleeve.castShadow = false;
+  vrHands.add(hand);
+});
+vrHands.visible = false;
+
+const xrControllers = [];
+if (renderer.xr && renderer.xr.getController) {
+  [0, 1].forEach((index) => {
+    const controller = renderer.xr.getController(index);
+    controller.visible = false;
+    controller.addEventListener("selectstart", kick);
+    const controllerHand = addMesh(
+      controller,
+      new THREE.BoxGeometry(0.09, 0.09, 0.20),
+      material(0x5ee7ff),
+      0,
+      0,
+      -0.08
+    );
+    controllerHand.castShadow = false;
+    cameraRig.add(controller);
+    xrControllers.push(controller);
+  });
+}
+
 function createBallTexture() {
   const textureCanvas = document.createElement("canvas");
   textureCanvas.width = 256;
@@ -660,6 +714,130 @@ function setStatus(message, seconds = 1.5) {
   statusTime = seconds;
 }
 
+function homeStatus() {
+  return vrMode ? "A punt per jugar en VR" : "A punt per jugar en 3D";
+}
+
+function isImmersive() {
+  return vrMode || Boolean(renderer.xr && renderer.xr.isPresenting);
+}
+
+function getViewDirection() {
+  if (renderer.xr && renderer.xr.isPresenting) {
+    camera.getWorldDirection(viewDirection);
+    viewDirection.y = 0;
+    if (viewDirection.lengthSq() < 0.001) viewDirection.copy(viewFacing);
+    viewDirection.normalize();
+  } else {
+    viewDirection.copy(viewFacing);
+  }
+  return viewDirection;
+}
+
+function rotateView(angle) {
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const x = viewFacing.x;
+  const z = viewFacing.z;
+  viewFacing.set(x * cosine + z * sine, 0, -x * sine + z * cosine).normalize();
+}
+
+function updateVrUI() {
+  if (document.body && document.body.classList) document.body.classList.toggle("vr-active", isImmersive());
+  if (viewButton) {
+    viewButton.textContent = vrMode ? "◉ Càmera TV" : "◉ Vista VR";
+    if (viewButton.setAttribute) viewButton.setAttribute("aria-pressed", String(vrMode));
+  }
+  if (xrButton) {
+    xrButton.textContent = renderer.xr && renderer.xr.isPresenting ? "Surt de VR" : "Entra en VR";
+  }
+}
+
+function setViewMode(enabled) {
+  if (renderer.xr && renderer.xr.isPresenting) {
+    setStatus("Surt de la sessió VR per canviar de càmera", 1.5);
+    return;
+  }
+  vrMode = enabled;
+  if (vrMode) viewFacing.copy(character.facing);
+  else cameraRig.rotation.y = 0;
+  updateVrUI();
+  setStatus(vrMode ? "Vista VR · arrossega per mirar" : "Càmera TV", 1.4);
+}
+
+function pollXRInput(dt) {
+  xrMove.forward = 0;
+  xrMove.strafe = 0;
+  xrTurn = 0;
+  if (!renderer.xr || !renderer.xr.isPresenting) return;
+  const session = xrSession || (renderer.xr.getSession ? renderer.xr.getSession() : null);
+  if (!session || !session.inputSources) return;
+  const deadzone = (value) => Math.abs(value || 0) > 0.15 ? value : 0;
+  for (const source of session.inputSources) {
+    const gamepad = source.gamepad;
+    if (!gamepad || !gamepad.axes) continue;
+    const axes = gamepad.axes;
+    const x = deadzone(axes.length >= 4 ? axes[2] : axes[0]);
+    const y = deadzone(axes.length >= 4 ? axes[3] : axes[1]);
+    if (source.handedness === "left") {
+      xrMove.strafe += x;
+      xrMove.forward += -y;
+    } else if (source.handedness === "right") {
+      xrTurn += x;
+    }
+  }
+  if (Math.abs(xrTurn) > 0.15) cameraRig.rotation.y -= xrTurn * dt * 2.0;
+}
+
+async function setupXRSupport() {
+  if (!xrButton) return;
+  if (typeof navigator === "undefined" || !navigator.xr || !navigator.xr.isSessionSupported) {
+    xrButton.hidden = true;
+    return;
+  }
+  try {
+    const supported = await navigator.xr.isSessionSupported("immersive-vr");
+    xrButton.hidden = !supported;
+  } catch {
+    xrButton.hidden = true;
+  }
+}
+
+async function toggleXR() {
+  if (typeof navigator === "undefined" || !navigator.xr || !renderer.xr || !renderer.xr.setSession) {
+    setStatus("WebXR no està disponible en aquest navegador", 2);
+    return;
+  }
+  try {
+    if (renderer.xr.isPresenting) {
+      const currentSession = renderer.xr.getSession();
+      if (currentSession) await currentSession.end();
+      return;
+    }
+    const session = await navigator.xr.requestSession("immersive-vr", {
+      optionalFeatures: ["local-floor", "bounded-floor"],
+    });
+    viewModeBeforeXR = vrMode;
+    vrMode = true;
+    xrSession = session;
+    session.addEventListener("end", () => {
+      xrSession = null;
+      cameraRig.rotation.y = 0;
+      vrMode = viewModeBeforeXR;
+      updateVrUI();
+      setStatus("Sessió VR finalitzada", 1.5);
+    });
+    await renderer.xr.setSession(session);
+    camera.position.set(0, 0, 0);
+    vrHands.visible = false;
+    updateVrUI();
+    setStatus("VR actiu · mou el stick i pateja", 2.5);
+  } catch (error) {
+    console.error(error);
+    setStatus("No s'ha pogut iniciar VR", 2);
+  }
+}
+
 function resetBall() {
   ball.position.set(3, BALL_R, 0);
   ball.velocity.set(0, 0, 0);
@@ -684,6 +862,8 @@ function resetBody(body, x, z) {
 function reset() {
   resetBody(character, -3, 2);
   resetBody(teammate, -1, -3);
+  viewFacing.set(1, 0, 0);
+  cameraRig.rotation.y = 0;
   teammate.aiKickCooldown = 1.2;
   goalsScored = 0;
   goalResetTimer = 0;
@@ -692,7 +872,8 @@ function reset() {
   if (scoreDisplay) scoreDisplay.textContent = "Gols: 0";
   resetBall();
   cameraTarget.set(0, 0.7, 0);
-  setStatus("A punt per jugar en 3D", 0);
+  updateVrUI();
+  setStatus(homeStatus(), 0);
 }
 
 function resize() {
@@ -767,20 +948,33 @@ function monitorPerformance(rawDt) {
 }
 
 function directionFromInput() {
-  let x = 0;
-  let z = 0;
-  if (keys.has("ArrowLeft") || keys.has("KeyA") || touchDirections.has("left")) x -= 1;
-  if (keys.has("ArrowRight") || keys.has("KeyD") || touchDirections.has("right")) x += 1;
-  if (keys.has("ArrowUp") || keys.has("KeyW") || touchDirections.has("up")) z -= 1;
-  if (keys.has("ArrowDown") || keys.has("KeyS") || touchDirections.has("down")) z += 1;
-  const length = Math.hypot(x, z);
+  let forwardAmount = 0;
+  let strafeAmount = 0;
+  if (keys.has("ArrowLeft") || keys.has("KeyA") || touchDirections.has("left")) strafeAmount -= 1;
+  if (keys.has("ArrowRight") || keys.has("KeyD") || touchDirections.has("right")) strafeAmount += 1;
+  if (keys.has("ArrowUp") || keys.has("KeyW") || touchDirections.has("up")) forwardAmount += 1;
+  if (keys.has("ArrowDown") || keys.has("KeyS") || touchDirections.has("down")) forwardAmount -= 1;
+  forwardAmount += xrMove.forward;
+  strafeAmount += xrMove.strafe;
+
+  const length = Math.hypot(forwardAmount, strafeAmount);
   if (!length) {
     inputDirection.x = 0;
     inputDirection.z = 0;
     return inputDirection;
   }
-  inputDirection.x = x / length;
-  inputDirection.z = z / length;
+
+  if (isImmersive()) {
+    const view = getViewDirection();
+    inputDirection.x = view.x * forwardAmount - view.z * strafeAmount;
+    inputDirection.z = view.z * forwardAmount + view.x * strafeAmount;
+  } else {
+    inputDirection.x = strafeAmount;
+    inputDirection.z = -forwardAmount;
+  }
+  const directionLength = Math.hypot(inputDirection.x, inputDirection.z) || 1;
+  inputDirection.x /= directionLength;
+  inputDirection.z /= directionLength;
   return inputDirection;
 }
 
@@ -793,9 +987,21 @@ function kick() {
     return;
   }
 
-  const direction = dist > 0.01
+  let direction = dist > 0.01
     ? { x: dx / dist, z: dz / dist }
     : { x: character.facing.x, z: character.facing.z };
+  if (isImmersive()) {
+    const view = getViewDirection();
+    if (dist > 0.01) {
+      // A little aim assist keeps the VR kick usable without losing looking control.
+      const aimX = view.x * 0.65 + (dx / dist) * 0.35;
+      const aimZ = view.z * 0.65 + (dz / dist) * 0.35;
+      const aimLength = Math.hypot(aimX, aimZ) || 1;
+      direction = { x: aimX / aimLength, z: aimZ / aimLength };
+    } else {
+      direction = { x: view.x, z: view.z };
+    }
+  }
   const kickSpeed = 8.4;
   ball.velocity.set(direction.x * kickSpeed, 5.0, direction.z * kickSpeed);
   // Topspin makes the ball roll realistically; a little sidespin adds curve.
@@ -1278,11 +1484,17 @@ function animateFootballer(body) {
 }
 
 function update(dt) {
+  pollXRInput(dt);
+  if (isImmersive() && !(renderer.xr && renderer.xr.isPresenting)) {
+    if (keys.has("KeyQ")) rotateView(dt * 1.8);
+    if (keys.has("KeyE")) rotateView(-dt * 1.8);
+  }
+
   if (goalResetTimer > 0) {
     goalResetTimer -= dt;
     if (goalResetTimer <= 0) {
       resetBall();
-      setStatus("A punt per jugar en 3D", 0);
+      setStatus(homeStatus(), 0);
     }
   }
 
@@ -1313,17 +1525,42 @@ function update(dt) {
   ballShadow.scale.setScalar(1 + ballHeight * 0.16);
   ballShadow.material.opacity = clamp(0.24 - ballHeight * 0.035, 0.08, 0.24);
 
-  desiredCameraTarget.set(
-    (character.position.x + ball.position.x) * 0.055,
-    0.75,
-    (character.position.z + ball.position.z) * 0.055
-  );
-  cameraTarget.lerp(desiredCameraTarget, 1 - Math.exp(-3 * dt));
-  camera.lookAt(cameraTarget);
+  const xrPresenting = Boolean(renderer.xr && renderer.xr.isPresenting);
+  const immersive = isImmersive();
+  character.visual.group.visible = !immersive;
+  vrHands.visible = immersive && !xrPresenting;
+  xrControllers.forEach((controller) => { controller.visible = xrPresenting; });
+
+  if (xrPresenting) {
+    // WebXR owns the headset pose; the rig only supplies player locomotion.
+    cameraRig.position.set(character.position.x, 0, character.position.z);
+  } else if (vrMode) {
+    cameraRig.position.set(character.position.x, 0, character.position.z);
+    cameraRig.rotation.y = 0;
+    camera.position.set(0, 1.62, 0);
+    const view = getViewDirection();
+    desiredCameraTarget.set(
+      character.position.x + view.x * 5,
+      1.15,
+      character.position.z + view.z * 5
+    );
+    camera.lookAt(desiredCameraTarget);
+  } else {
+    cameraRig.position.set(0, 0, 0);
+    cameraRig.rotation.y = 0;
+    camera.position.set(13, 11, 16);
+    desiredCameraTarget.set(
+      (character.position.x + ball.position.x) * 0.055,
+      0.75,
+      (character.position.z + ball.position.z) * 0.055
+    );
+    cameraTarget.lerp(desiredCameraTarget, 1 - Math.exp(-3 * dt));
+    camera.lookAt(cameraTarget);
+  }
 
   if (statusTime > 0) {
     statusTime -= dt;
-    if (statusTime <= 0) status.textContent = "A punt per jugar en 3D";
+    if (statusTime <= 0) status.textContent = homeStatus();
   }
 }
 
@@ -1334,7 +1571,8 @@ function loop(time) {
   update(dt);
   monitorPerformance(rawDt);
   renderer.render(scene, camera);
-  requestAnimationFrame(loop);
+  // WebGLRenderer's animation loop also drives WebXR sessions.
+  if (typeof renderer.setAnimationLoop !== "function") requestAnimationFrame(loop);
 }
 
 const movementKeys = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space"]);
@@ -1382,7 +1620,41 @@ if (qualitySelect) {
 document.getElementById("kickButton").addEventListener("click", kick);
 document.getElementById("touchKickButton").addEventListener("click", kick);
 document.getElementById("resetButton").addEventListener("click", reset);
+if (viewButton) viewButton.addEventListener("click", () => setViewMode(!vrMode));
+if (xrButton) xrButton.addEventListener("click", toggleXR);
+setupXRSupport();
+
+let lookPointer = null;
+let lookLastX = 0;
+let lookLastY = 0;
+let lookTravel = 0;
+canvas.addEventListener("pointerdown", (event) => {
+  if (!isImmersive() || (renderer.xr && renderer.xr.isPresenting)) return;
+  lookPointer = event.pointerId;
+  lookLastX = event.clientX;
+  lookLastY = event.clientY;
+  lookTravel = 0;
+  canvas.focus();
+  if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (lookPointer !== event.pointerId || !isImmersive()) return;
+  const dx = event.clientX - lookLastX;
+  const dy = event.clientY - lookLastY;
+  lookLastX = event.clientX;
+  lookLastY = event.clientY;
+  lookTravel += Math.abs(dx) + Math.abs(dy);
+  rotateView(-dx * 0.005);
+});
+canvas.addEventListener("pointerup", (event) => {
+  if (lookPointer !== event.pointerId) return;
+  const shouldKick = lookTravel < 6;
+  lookPointer = null;
+  if (shouldKick) kick();
+});
+canvas.addEventListener("pointercancel", () => { lookPointer = null; });
 canvas.addEventListener("click", () => {
+  if (isImmersive()) return;
   canvas.focus();
   kick();
 });
@@ -1391,4 +1663,6 @@ if ("ResizeObserver" in window) new ResizeObserver(resize).observe(frame);
 window.addEventListener("resize", resize);
 applyQuality(quality);
 reset();
-requestAnimationFrame(loop);
+update(0);
+if (typeof renderer.setAnimationLoop === "function") renderer.setAnimationLoop(loop);
+else requestAnimationFrame(loop);

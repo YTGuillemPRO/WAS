@@ -134,6 +134,28 @@ h1 span {
 .reset-button span { font-size: 18px; line-height: 1; }
 .reset-button:hover { background: #173142; border-color: var(--cyan); transform: translateY(-2px); }
 
+.vr-button, .xr-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 850;
+  transition: background .2s ease, color .2s ease, transform .2s ease;
+}
+
+.vr-button {
+  color: var(--lime);
+  background: rgba(199, 244, 100, .07);
+  border: 1px solid rgba(199, 244, 100, .35);
+}
+.vr-button:hover, .vr-button[aria-pressed="true"] { color: #0a1b20; background: var(--lime); transform: translateY(-2px); }
+.vr-button span { font-size: 16px; }
+.xr-button { color: #0a1b20; background: var(--cyan); border: 1px solid var(--cyan); }
+.xr-button:hover { background: #b5f4ff; transform: translateY(-2px); }
+.xr-button[hidden] { display: none; }
+
 .game-card {
   padding: 12px;
   background: rgba(13, 28, 41, .92);
@@ -249,6 +271,36 @@ canvas {
   letter-spacing: .12em;
 }
 .canvas-hint span { color: var(--lime); padding: 0 4px; }
+
+.vr-crosshair, .vr-help { display: none; }
+body.vr-active canvas { cursor: grab; }
+body.vr-active canvas:active { cursor: grabbing; }
+body.vr-active .vr-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  color: var(--lime);
+  font-size: 28px;
+  font-weight: 300;
+  line-height: 1;
+  text-shadow: 0 0 12px rgba(199, 244, 100, .8);
+  transform: translate(-50%, -50%);
+}
+body.vr-active .vr-help {
+  position: absolute;
+  bottom: 58px;
+  left: 50%;
+  display: block;
+  padding: 7px 10px;
+  color: #d9eee9;
+  background: rgba(7, 20, 34, .66);
+  border: 1px solid rgba(199, 244, 100, .18);
+  border-radius: 8px;
+  font-size: 10px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
 
 .game-footer {
   display: flex;
@@ -371,6 +423,8 @@ kbd {
   h1 { font-size: clamp(2.25rem, 12vw, 3.6rem); }
   .subtitle { max-width: 230px; font-size: 13px; }
   .reset-button { padding: 9px 11px; font-size: 12px; }
+  .vr-button, .xr-button { padding: 8px 10px; font-size: 11px; }
+  body.vr-active .vr-help { bottom: 50px; font-size: 9px; }
   .game-card { padding: 8px; border-radius: 19px; }
   .game-frame { aspect-ratio: 4 / 3; border-radius: 12px; }
   .game-badge { top: 11px; left: 11px; padding: 7px 9px; font-size: 10px; }
