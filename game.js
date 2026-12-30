@@ -3,6 +3,7 @@ import * as THREE from "./vendor/three.module.min.js";
 const canvas = document.getElementById("gameCanvas");
 const frame = document.getElementById("gameFrame");
 const status = document.getElementById("gameStatus");
+const scoreDisplay = document.getElementById("scoreDisplay");
 const qualitySelect = document.getElementById("qualitySelect");
 
 const FIELD_X = 10;
@@ -12,6 +13,9 @@ const CHARACTER_R = 0.55;
 const GRAVITY = 9.81;
 const FIXED_TIME_STEP = 1 / 120;
 const MAX_PHYSICS_STEPS = 8;
+const GOAL_HALF = 2.4;
+const GOAL_HEIGHT = 2.4;
+const GOAL_DEPTH = 1.5;
 const keys = new Set();
 const touchDirections = new Set();
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -148,6 +152,70 @@ field.position.y = -0.03;
 field.receiveShadow = true;
 scene.add(field);
 
+// Two goals with posts, crossbars and lightweight wireframe nets.
+const goalPostMaterial = material(0xfffef9);
+const goalNetMaterial = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  wireframe: true,
+  transparent: true,
+  opacity: 0.28,
+  side: THREE.DoubleSide,
+});
+
+function createGoal(side) {
+  const group = new THREE.Group();
+  const frontX = side * FIELD_X;
+  const backX = side * (FIELD_X + GOAL_DEPTH);
+  const postGeometry = new THREE.CylinderGeometry(0.07, 0.07, GOAL_HEIGHT, 8);
+  const barGeometry = new THREE.CylinderGeometry(0.07, 0.07, GOAL_HALF * 2, 8);
+
+  [frontX, backX].forEach((x) => {
+    [-GOAL_HALF, GOAL_HALF].forEach((z) => {
+      addMesh(group, postGeometry, goalPostMaterial, x, GOAL_HEIGHT / 2, z);
+    });
+    const bar = addMesh(group, barGeometry, goalPostMaterial, x, GOAL_HEIGHT, 0);
+    bar.rotation.x = Math.PI / 2;
+  });
+
+  const backNet = addMesh(
+    group,
+    new THREE.PlaneGeometry(GOAL_HALF * 2, GOAL_HEIGHT, 8, 4),
+    goalNetMaterial,
+    backX,
+    GOAL_HEIGHT / 2,
+    0
+  );
+  backNet.rotation.y = Math.PI / 2;
+  backNet.castShadow = false;
+
+  [-1, 1].forEach((zSide) => {
+    const sideNet = addMesh(
+      group,
+      new THREE.PlaneGeometry(GOAL_DEPTH, GOAL_HEIGHT, 4, 4),
+      goalNetMaterial,
+      side * (FIELD_X + GOAL_DEPTH / 2),
+      GOAL_HEIGHT / 2,
+      zSide * GOAL_HALF
+    );
+    sideNet.castShadow = false;
+  });
+
+  const topNet = addMesh(
+    group,
+    new THREE.PlaneGeometry(GOAL_DEPTH, GOAL_HALF * 2, 4, 8),
+    goalNetMaterial,
+    side * (FIELD_X + GOAL_DEPTH / 2),
+    GOAL_HEIGHT,
+    0
+  );
+  topNet.rotation.x = -Math.PI / 2;
+  topNet.castShadow = false;
+  scene.add(group);
+}
+
+createGoal(-1);
+createGoal(1);
+
 // One low-poly character, built entirely from 3D primitives.
 const characterGroup = new THREE.Group();
 scene.add(characterGroup);
@@ -256,6 +324,7 @@ const ball = {
   velocity: new THREE.Vector3(),
   angularVelocity: new THREE.Vector3(),
   onGround: true,
+  inGoal: false,
 };
 const rollAxis = new THREE.Vector3();
 const magnusForce = new THREE.Vector3();
@@ -265,10 +334,22 @@ const inputDirection = { x: 0, z: 0 };
 let statusTime = 0;
 let previousTime = 0;
 let physicsAccumulator = 0;
+let goalsScored = 0;
+let goalResetTimer = 0;
 
 function setStatus(message, seconds = 1.5) {
   status.textContent = message;
   statusTime = seconds;
+}
+
+function resetBall() {
+  ball.position.set(3, BALL_R, 0);
+  ball.velocity.set(0, 0, 0);
+  ball.angularVelocity.set(0, 0, 0);
+  ball.onGround = true;
+  ball.inGoal = false;
+  physicsAccumulator = 0;
+  ballMesh.rotation.set(0, 0, 0);
 }
 
 function reset() {
@@ -277,12 +358,10 @@ function reset() {
   character.facing.set(1, 0, 0);
   character.phase = 0;
   character.kickTime = 0;
-  ball.position.set(3, BALL_R, 0);
-  ball.velocity.set(0, 0, 0);
-  ball.angularVelocity.set(0, 0, 0);
-  ball.onGround = true;
-  physicsAccumulator = 0;
-  ballMesh.rotation.set(0, 0, 0);
+  goalsScored = 0;
+  goalResetTimer = 0;
+  if (scoreDisplay) scoreDisplay.textContent = "Goles: 0";
+  resetBall();
   cameraTarget.set(0, 0.7, 0);
   setStatus("A punt per jugar en 3D", 0);
 }
@@ -461,27 +540,120 @@ function bounceGround() {
   }
 }
 
+function isGoalMouth() {
+  return (
+    Math.abs(ball.position.z) < GOAL_HALF - BALL_R &&
+    ball.position.y < GOAL_HEIGHT - BALL_R
+  );
+}
+
+function collideWithGoalPosts() {
+  const postRadius = 0.07;
+  const minDist = BALL_R + postRadius;
+  [-1, 1].forEach((side) => {
+    [side * FIELD_X, side * (FIELD_X + GOAL_DEPTH)].forEach((x) => {
+      [-GOAL_HALF, GOAL_HALF].forEach((z) => {
+        if (ball.position.y > GOAL_HEIGHT + BALL_R) return;
+        const dx = ball.position.x - x;
+        const dz = ball.position.z - z;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= minDist) return;
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const nz = dist > 0.001 ? dz / dist : 0;
+        ball.position.x = x + nx * minDist;
+        ball.position.z = z + nz * minDist;
+        const normalSpeed = ball.velocity.x * nx + ball.velocity.z * nz;
+        if (normalSpeed < 0) {
+          ball.velocity.x -= 1.65 * normalSpeed * nx;
+          ball.velocity.z -= 1.65 * normalSpeed * nz;
+          ball.angularVelocity.y += normalSpeed * 0.18;
+        }
+      });
+    });
+
+    [side * FIELD_X, side * (FIELD_X + GOAL_DEPTH)].forEach((x) => {
+      if (
+        Math.abs(ball.position.x - x) < minDist &&
+        Math.abs(ball.position.z) < GOAL_HALF &&
+        Math.abs(ball.position.y - GOAL_HEIGHT) < minDist
+      ) {
+        const direction = ball.position.y >= GOAL_HEIGHT ? 1 : -1;
+        ball.position.y = GOAL_HEIGHT + direction * minDist;
+        if (ball.velocity.y * direction < 0) ball.velocity.y *= -0.55;
+      }
+    });
+  });
+}
+
+function checkGoal() {
+  if (ball.inGoal || goalResetTimer > 0) return;
+  if (Math.abs(ball.position.x) <= FIELD_X + BALL_R * 0.5 || !isGoalMouth()) return;
+
+  ball.inGoal = true;
+  goalsScored += 1;
+  goalResetTimer = 1.4;
+  if (scoreDisplay) scoreDisplay.textContent = `Goles: ${goalsScored}`;
+  setStatus("¡Gol!", 2);
+  ball.velocity.multiplyScalar(0.72);
+}
+
+function constrainGoalNet() {
+  if (!ball.inGoal) return;
+  const side = Math.sign(ball.position.x) || 1;
+  const backX = side * (FIELD_X + GOAL_DEPTH - BALL_R);
+  if ((side > 0 && ball.position.x > backX) || (side < 0 && ball.position.x < backX)) {
+    ball.position.x = backX;
+    if ((side > 0 && ball.velocity.x > 0) || (side < 0 && ball.velocity.x < 0)) {
+      ball.velocity.x *= -0.22;
+    }
+    ball.velocity.z *= 0.82;
+  }
+
+  const zLimit = GOAL_HALF - BALL_R;
+  if (ball.position.z > zLimit) {
+    ball.position.z = zLimit;
+    if (ball.velocity.z > 0) ball.velocity.z *= -0.22;
+  } else if (ball.position.z < -zLimit) {
+    ball.position.z = -zLimit;
+    if (ball.velocity.z < 0) ball.velocity.z *= -0.22;
+  }
+
+  const topLimit = GOAL_HEIGHT - BALL_R;
+  if (ball.position.y > topLimit) {
+    ball.position.y = topLimit;
+    if (ball.velocity.y > 0) ball.velocity.y *= -0.22;
+  }
+}
+
 function bounceWalls() {
-  const minX = -FIELD_X + BALL_R + 0.2;
-  const maxX = FIELD_X - BALL_R - 0.2;
   const minZ = -FIELD_Z + BALL_R + 0.2;
   const maxZ = FIELD_Z - BALL_R - 0.2;
 
-  if (ball.position.x < minX) {
-    ball.position.x = minX;
-    if (ball.velocity.x < 0) {
-      const tangentSpeed = ball.velocity.z;
-      ball.velocity.x = -ball.velocity.x * 0.68;
-      ball.velocity.z *= 0.94;
-      ball.angularVelocity.y -= tangentSpeed * 0.06;
-    }
-  } else if (ball.position.x > maxX) {
-    ball.position.x = maxX;
-    if (ball.velocity.x > 0) {
-      const tangentSpeed = ball.velocity.z;
-      ball.velocity.x = -ball.velocity.x * 0.68;
-      ball.velocity.z *= 0.94;
-      ball.angularVelocity.y += tangentSpeed * 0.06;
+  if (!ball.inGoal) {
+    const minX = -FIELD_X + BALL_R + 0.2;
+    const maxX = FIELD_X - BALL_R - 0.2;
+    if (ball.position.x < minX) {
+      const canEnterGoal = isGoalMouth() && ball.velocity.x < 0;
+      if (!canEnterGoal) {
+        ball.position.x = minX;
+        if (ball.velocity.x < 0) {
+          const tangentSpeed = ball.velocity.z;
+          ball.velocity.x = -ball.velocity.x * 0.68;
+          ball.velocity.z *= 0.94;
+          ball.angularVelocity.y -= tangentSpeed * 0.06;
+        }
+      }
+    } else if (ball.position.x > maxX) {
+      const canEnterGoal = isGoalMouth() && ball.velocity.x > 0;
+      if (!canEnterGoal) {
+        ball.position.x = maxX;
+        if (ball.velocity.x > 0) {
+          const tangentSpeed = ball.velocity.z;
+          ball.velocity.x = -ball.velocity.x * 0.68;
+          ball.velocity.z *= 0.94;
+          ball.angularVelocity.y += tangentSpeed * 0.06;
+        }
+      }
     }
   }
 
@@ -603,12 +775,23 @@ function stepBallPhysics(dt) {
   ball.onGround = false;
   bounceGround();
   bounceWalls();
+  collideWithGoalPosts();
   collideWithCharacter();
+  checkGoal();
+  if (ball.inGoal) constrainGoalNet();
   if (ball.onGround) applyGroundContact(dt);
   integrateBallRotation(dt);
 }
 
 function update(dt) {
+  if (goalResetTimer > 0) {
+    goalResetTimer -= dt;
+    if (goalResetTimer <= 0) {
+      resetBall();
+      setStatus("A punt per jugar en 3D", 0);
+    }
+  }
+
   physicsAccumulator = Math.min(
     physicsAccumulator + dt,
     FIXED_TIME_STEP * MAX_PHYSICS_STEPS
