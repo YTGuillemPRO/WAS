@@ -98,11 +98,19 @@
       <p class="menu-tagline">You're on the pitch — not watching it.</p>
       <p class="menu-desc">Step into WAS Park in first person, VR-style: take real touches, ride the tackle, pick your pass and bury it top corner. Solo vs the CPU in 1v1, 2v2 or 3v3 park matches.</p>
 
+      <div class="profile-bar">
+        <span class="profile-chip" id="coinCount">🪙 0</span>
+        <span class="profile-chip" id="levelCount">⭐ LV 1</span>
+        <button id="lockerBtn" class="profile-btn">🎽 Locker &amp; packs</button>
+      </div>
+
       <div class="menu-group">
         <h3>Game mode</h3>
         <div class="option-row" id="modeRow">
           <button class="opt selected" data-value="match">⚽ Match</button>
-          <button class="opt" data-value="training">🎯 Target Training</button>
+          <button class="opt" data-value="target">🎯 Targets</button>
+          <button class="opt" data-value="keeper">🧤 Robokeeper</button>
+          <button class="opt" data-value="darts">🎯 Darts</button>
         </div>
       </div>
 
@@ -174,6 +182,7 @@
       <h2>Paused</h2>
       <button id="resumeBtn" class="btn-play">▶ Resume</button>
       <button id="restartBtn" class="btn-secondary">Restart match</button>
+      <button id="lockerPauseBtn" class="btn-secondary">🎽 Locker &amp; skins</button>
       <button id="hubBtn" class="btn-secondary">🌍 WAS Park hub</button>
       <button id="quitBtn" class="btn-secondary">Quit to menu</button>
     </div>
@@ -194,8 +203,27 @@
         <div><strong id="statPossession">50%</strong><span id="statPossessionLabel">Possession</span></div>
         <div><strong id="statGoals">0</strong><span id="statGoalsLabel">Your goals</span></div>
       </div>
+      <p id="rewardLine" class="reward-line hidden"></p>
       <button id="againBtn" class="btn-play">▶ Play again</button>
+      <button id="lockerEndBtn" class="btn-secondary">🎽 Locker &amp; packs</button>
       <button id="menuBtn" class="btn-secondary">Back to menu</button>
+    </div>
+  </div>
+
+  <!-- ============ Locker / skins (inspired by WASPackOpener) ============ -->
+  <div id="lockerMenu" class="overlay locker-overlay hidden">
+    <div class="menu-card locker-card">
+      <p class="menu-eyebrow">👕 WAS Locker · Skins &amp; packs</p>
+      <h2>Your look</h2>
+      <div class="profile-bar">
+        <span class="profile-chip" id="lockerCoins">🪙 0</span>
+        <span class="profile-chip" id="lockerLevel">⭐ LV 1</span>
+        <button id="lockerClose" class="profile-btn">✕ Close</button>
+      </div>
+      <div id="packRow" class="pack-row"></div>
+      <p id="packResult" class="pack-result">🎁 Abre un pack y gana jerseys, botas, balones y accesorios. Pulsa un objeto para equiparlo.</p>
+      <div id="lockerSections"></div>
+      <p class="menu-note">Gana monedas marcando goles, entrenando en el Training Center, haciendo toques en Beachside y completando el Ninja Course. Estilo inspirado en tu WASPackOpener.</p>
     </div>
   </div>
 

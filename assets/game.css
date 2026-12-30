@@ -240,6 +240,48 @@ kbd {
 .menu-note { margin-top: 14px; font-size: .8rem; color: var(--muted); }
 .back-link { display: inline-block; margin-top: 16px; color: var(--green); font-size: .88rem; }
 .back-link:hover { text-decoration: underline; }
+.profile-bar { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
+.profile-chip {
+  font-family: var(--font-head); font-weight: 600; font-size: .92rem; letter-spacing: .04em;
+  background: rgba(245,197,24,.14); border: 1.5px solid var(--gold); color: var(--gold);
+  border-radius: 999px; padding: 7px 14px;
+}
+.profile-btn {
+  font-family: var(--font-head); font-weight: 600; font-size: .92rem; letter-spacing: .04em;
+  background: var(--green-dark); border: 1.5px solid var(--green); color: #fff;
+  border-radius: 999px; padding: 8px 16px; cursor: pointer; transition: all .18s ease;
+}
+.profile-btn:hover { background: var(--green); }
+.reward-line { margin: 4px 0 2px; color: var(--gold); font-family: var(--font-head); font-weight: 600; letter-spacing: .03em; }
+.locker-overlay { z-index: 40; background: radial-gradient(ellipse at center, rgba(7,11,9,.55), rgba(7,11,9,.92) 78%); }
+.locker-card { width: min(720px, 100%); text-align: left; }
+.locker-card h2, .locker-card .menu-eyebrow { text-align: center; }
+.pack-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 16px; }
+.pack-btn {
+  font-family: var(--font-head); cursor: pointer; border-radius: 16px; padding: 14px 10px;
+  background: rgba(255,255,255,.06); color: var(--text); border: 2px solid var(--pack-color, var(--gold));
+  transition: transform .15s ease, background .15s ease;
+}
+.pack-btn:hover { transform: translateY(-2px); background: rgba(255,255,255,.12); }
+.pack-btn b { display: block; font-size: 1rem; letter-spacing: .05em; }
+.pack-btn span { display: block; margin-top: 3px; font-size: .78rem; color: var(--muted); }
+.pack-result { margin: 12px 2px 4px; color: var(--gold); font-size: .9rem; text-align: center; min-height: 1.3em; }
+.locker-section-title { margin: 20px 0 8px; font-family: var(--font-head); font-size: .82rem; letter-spacing: .18em; text-transform: uppercase; color: var(--green); }
+.locker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 9px; }
+.gear-item {
+  display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 8px 9px;
+  border-radius: 14px; border: 1.5px solid var(--line); background: rgba(255,255,255,.05);
+  color: var(--text); cursor: pointer; transition: all .15s ease; font-family: var(--font-head);
+}
+.gear-item:hover { border-color: var(--green); transform: translateY(-1px); }
+.gear-item.equipped { border-color: var(--gold); background: rgba(245,197,24,.14); box-shadow: 0 0 0 1px var(--gold) inset; }
+.gear-item.locked { opacity: .62; }
+.gear-item img { width: 72px; height: 72px; object-fit: contain; border-radius: 10px; }
+.gear-item .swatch { width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); display: block; margin: 12px 0; }
+.gear-item .gear-name { font-size: .84rem; font-weight: 600; text-align: center; line-height: 1.15; }
+.gear-item .gear-meta { font-size: .7rem; letter-spacing: .05em; color: var(--muted); text-transform: uppercase; }
+.gear-item .gear-meta.tier-4 { color: var(--gold); }
+@media (max-width: 560px) { .pack-row { grid-template-columns: 1fr; } }
 
 .final-score {
   display: flex; align-items: center; justify-content: center; gap: 16px;

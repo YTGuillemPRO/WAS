@@ -54,7 +54,7 @@ const FORMATS = {
 // ---------- Game state ----------
 const G = {
   mode: "menu", // menu | playing | paused | goal | ended
-  duration: 120, difficulty: 1, opponent: 0, format: 2, camMode: "fp", playMode: "match", training: false, beach: false, juggles: 0, perf: "auto", perfLevel: 2,
+  duration: 120, difficulty: 1, opponent: 0, format: 2, camMode: "fp", playMode: "match", training: false, trainingVariant: "target", beach: false, wet: false, lockerOpen: false, stationCooldown: 0, ninja: null, juggles: 0, perf: "auto", perfLevel: 2,
   elapsed: 0, scores: [0, 0], shots: [0, 0],
   possTime: [0, 0], goalT: 0, concedTeam: 0, celebrateTeam: -1,
   switchT: 0, charge: 0, charging: false, stamina: 100,
@@ -76,6 +76,444 @@ G.perfLevel = initialPerfLevel;
 let fpsShown = 60;
 let perfGoodStreak = 0;
 const decorShadowMeshes = [];
+
+// ---------- Skins / Locker (inspired by WASPackOpener: packs, rarities, wardrobe) ----------
+const hexInt = (c) => parseInt(String(c).replace("#", ""), 16);
+const SKIN_TIER_NAMES = ["Common", "Rare", "Epic", "Legendary", "Icon"];
+const JERSEY_SKINS = [
+  { id: "wasp", name: "WAS Classic", tier: 0, cost: 0, base: "#16c24d", accent: "#ffffff", shorts: "#0b0f0c", pattern: "classic" },
+  { id: "sky", name: "Sky", tier: 1, cost: 0, base: "#00bfff", accent: "#ecffff", shorts: "#0b2461", pattern: "stripes" },
+  { id: "cherry", name: "Cherry", tier: 1, cost: 600, base: "#ff306d", accent: "#fff1f2", shorts: "#141414", pattern: "hoops" },
+  { id: "mint", name: "Mint", tier: 1, cost: 900, base: "#23ffc5", accent: "#ffffff", shorts: "#123332", pattern: "checker" },
+  { id: "orca", name: "Orca", tier: 2, cost: 1250, base: "#e7f3ff", accent: "#101cf2", shorts: "#101cf2", pattern: "waves" },
+  { id: "plasma", name: "Plasma", tier: 2, cost: 1400, base: "#a448ff", accent: "#ecfeff", shorts: "#141414", pattern: "lightning" },
+  { id: "inferno", name: "Inferno", tier: 2, cost: 1700, base: "#ff5522", accent: "#ffd337", shorts: "#2b0a12", pattern: "flames" },
+  { id: "sakura", name: "Sakura", tier: 2, cost: 1900, base: "#ff92c6", accent: "#fff0f6", shorts: "#7c2d4e", pattern: "flowers" },
+  { id: "sunburst", name: "Sunburst", tier: 2, cost: 2200, base: "#ffad18", accent: "#fff7d6", shorts: "#141414", pattern: "sunburst" },
+  { id: "venom", name: "Venom", tier: 3, cost: 2600, base: "#adff26", accent: "#122921", shorts: "#122921", pattern: "chevrons" },
+  { id: "champion", name: "Champion", tier: 4, cost: 3000, level: 5, base: "#fff583", accent: "#41385b", shorts: "#41385b", pattern: "champion" },
+  { id: "orbit", name: "Orbit", tier: 4, cost: 4500, level: 8, base: "#773aff", accent: "#c1fdff", shorts: "#171238", pattern: "orbit" },
+  { id: "aurora", name: "Aurora", tier: 4, cost: 6000, level: 10, base: "#47ffdf", accent: "#784af0", shorts: "#101542", pattern: "aurora" },
+  { id: "lightning", name: "LIGHT · CC #001", tier: 4, cost: 8000, level: 12, base: "#f8fafc", accent: "#101cf2", shorts: "#101cf2", pattern: "lightningcc" },
+  { id: "owner", name: "GUILLEM · OWNER", tier: 4, cost: null, packOnly: true, base: "#d8a429", accent: "#3a2a05", shorts: "#141414", pattern: "owner" },
+];
+const BALL_SKINS = [
+  { id: "classic", name: "Classic WAS", tier: 0, cost: 0, base: "#f8f8f8", accent: "#141414", pattern: "classic" },
+  { id: "aurora-ball", name: "Aurora Ball", tier: 2, cost: 1200, base: "#7c3aed", accent: "#47ffdf", pattern: "aurora" },
+  { id: "ice-ball", name: "Ice Ball", tier: 2, cost: 1300, base: "#dff6ff", accent: "#0284c7", pattern: "ice" },
+  { id: "inferno-ball", name: "Inferno Ball", tier: 2, cost: 1500, base: "#ff5522", accent: "#ffd337", pattern: "inferno" },
+  { id: "galaxy-ball", name: "Galaxy Ball", tier: 3, cost: 2400, base: "#2e1065", accent: "#c4b5fd", pattern: "galaxy" },
+  { id: "gold-ball", name: "24K Ball", tier: 3, cost: 3000, base: "#f5b301", accent: "#141414", pattern: "gold" },
+];
+const BOOT_ITEMS = [
+  { id: "carbon", name: "Carbon", tier: 0, cost: 0, color: "#202338" },
+  { id: "polar", name: "Polar", tier: 0, cost: 0, color: "#efffff" },
+  { id: "volt", name: "Volt", tier: 1, cost: 450, color: "#bdff10" },
+  { id: "hotpink", name: "Hot Pink", tier: 1, cost: 600, color: "#ff2391" },
+  { id: "popsicle", name: "Popsicle", tier: 2, cost: 950, color: "#ff84ae" },
+  { id: "gold24k", name: "24K Gold", tier: 3, cost: 1400, color: "#ffbb26" },
+];
+const SOCK_ITEMS = [
+  { id: "white", name: "White", tier: 0, cost: 0, color: "#f4f7ff" },
+  { id: "midnight", name: "Midnight", tier: 0, cost: 0, color: "#16204a" },
+  { id: "ocean", name: "Ocean", tier: 1, cost: 200, color: "#26cbff" },
+  { id: "candy", name: "Candy", tier: 1, cost: 300, color: "#fa4678" },
+  { id: "lime", name: "Lime", tier: 2, cost: 350, color: "#63ffb2" },
+];
+const LOOK_HAIRS = [
+  { id: "classic", name: "Classic", tier: 0, cost: 0, color: "#291d20", style: 0 },
+  { id: "copper", name: "Copper Curls", tier: 0, cost: 0, color: "#a64d22", style: 3 },
+  { id: "blonde", name: "Blonde Spikes", tier: 1, cost: 400, color: "#ffda68", style: 1 },
+  { id: "icefade", name: "Ice Fade", tier: 2, cost: 650, color: "#cdefff", style: 4 },
+  { id: "violet", name: "Violet Hawk", tier: 2, cost: 900, color: "#a044ff", style: 2 },
+];
+const HAT_ITEMS = [
+  { id: "none", name: "None", tier: 0, cost: 0, color: "#595871", style: 0 },
+  { id: "cap", name: "Street Cap", tier: 1, cost: 500, color: "#fc3656", style: 1 },
+  { id: "beanie", name: "Frost Beanie", tier: 2, cost: 700, color: "#32cdff", style: 2 },
+  { id: "tophat", name: "Top Hat", tier: 2, cost: 1100, color: "#251e52", style: 3 },
+  { id: "halo", name: "Halo", tier: 3, cost: 2000, color: "#ffe876", style: 5 },
+  { id: "crown", name: "Royal Crown", tier: 3, cost: 2200, color: "#ffcb28", style: 4 },
+];
+const GLASSES_ITEMS = [
+  { id: "none", name: "None", tier: 0, cost: 0, color: "#595871", style: 0 },
+  { id: "shades", name: "Shades", tier: 1, cost: 350, color: "#13142a", style: 1 },
+  { id: "cyber", name: "Cyber Visor", tier: 2, cost: 750, color: "#00edff", style: 2 },
+  { id: "sunset", name: "Sunset Visor", tier: 2, cost: 850, color: "#ff509a", style: 3 },
+];
+const SKIN_CATALOG = { jersey: JERSEY_SKINS, ball: BALL_SKINS, boots: BOOT_ITEMS, socks: SOCK_ITEMS, hair: LOOK_HAIRS, hat: HAT_ITEMS, glasses: GLASSES_ITEMS };
+function catalogItem(type, id) {
+  const list = SKIN_CATALOG[type] || [];
+  return list.find((i) => i.id === id) || list[0];
+}
+const PROFILE_KEY = "wasParkProfileV1";
+function loadProfile() {
+  const def = {
+    coins: 500, xp: 0,
+    owned: { jersey: ["wasp", "sky"], ball: ["classic"], boots: ["carbon", "polar"], socks: ["white", "midnight"], hair: ["classic", "copper"], hat: ["none"], glasses: ["none"] },
+    equipped: { jersey: "wasp", ball: "classic", boots: "carbon", socks: "white", hair: "classic", hat: "none", glasses: "none" },
+  };
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || "null"); } catch (e) { saved = null; }
+  if (!saved || typeof saved !== "object") return def;
+  const merged = { ...def, ...saved, owned: { ...def.owned, ...(saved.owned || {}) }, equipped: { ...def.equipped, ...(saved.equipped || {}) } };
+  for (const type of Object.keys(SKIN_CATALOG)) {
+    merged.owned[type] = [...new Set((merged.owned[type] || []).filter((id) => SKIN_CATALOG[type].some((i) => i.id === id)))];
+    if (!merged.owned[type].length) merged.owned[type] = [SKIN_CATALOG[type][0].id];
+    if (!merged.owned[type].includes(merged.equipped[type])) merged.equipped[type] = merged.owned[type][0];
+  }
+  merged.coins = Math.max(0, parseInt(merged.coins, 10) || 0);
+  merged.xp = Math.max(0, parseInt(merged.xp, 10) || 0);
+  return merged;
+}
+const profile = loadProfile();
+function saveProfile() { try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (e) { /* private mode */ } }
+function playerLevel() { return Math.floor((profile.xp || 0) / 100) + 1; }
+function hasItem(type, id) { return (profile.owned[type] || []).includes(id); }
+function grantItem(type, id) {
+  if (!profile.owned[type]) profile.owned[type] = [];
+  if (profile.owned[type].includes(id)) return false;
+  profile.owned[type].push(id);
+  saveProfile();
+  return true;
+}
+function equippedLookIds() { return { hair: profile.equipped.hair, hat: profile.equipped.hat, glasses: profile.equipped.glasses, boots: profile.equipped.boots, socks: profile.equipped.socks }; }
+function lookItems(ids) {
+  const d = ids || equippedLookIds();
+  return {
+    hair: catalogItem("hair", d.hair), hat: catalogItem("hat", d.hat), glasses: catalogItem("glasses", d.glasses),
+    boots: catalogItem("boots", d.boots), socks: catalogItem("socks", d.socks),
+  };
+}
+function lookIdsForSeed(seed) {
+  const sd = Math.abs(Math.floor(seed || 1));
+  const hatChoices = [0, 0, 1, 2, 5, 4];
+  const glassChoices = [0, 0, 1, 2, 3];
+  return {
+    hair: LOOK_HAIRS[sd % LOOK_HAIRS.length].id,
+    hat: HAT_ITEMS[hatChoices[sd % hatChoices.length]].id,
+    glasses: GLASSES_ITEMS[glassChoices[(sd + 1) % glassChoices.length]].id,
+    boots: BOOT_ITEMS[sd % BOOT_ITEMS.length].id,
+    socks: SOCK_ITEMS[(sd + 2) % SOCK_ITEMS.length].id,
+  };
+}
+function updateProfileUI() {
+  const coinsTxt = `🪙 ${profile.coins || 0}`;
+  const levelTxt = `⭐ LV ${playerLevel()}`;
+  const pairs = [["coinCount", coinsTxt], ["levelCount", levelTxt], ["lockerCoins", coinsTxt], ["lockerLevel", levelTxt]];
+  for (const [id, txt] of pairs) { const el = $(id); if (el) el.textContent = txt; }
+}
+function showRewardLine(coins, xp) {
+  const el = $("rewardLine");
+  if (!el) return;
+  el.textContent = `+${coins} 🪙 · +${xp} XP`;
+  el.classList.remove("hidden");
+}
+function awardReward(coins = 0, xp = 0, showLine = false) {
+  const oldLevel = playerLevel();
+  profile.coins = Math.max(0, (profile.coins || 0) + coins);
+  profile.xp = (profile.xp || 0) + xp;
+  saveProfile();
+  updateProfileUI();
+  const newLevel = playerLevel();
+  if (newLevel > oldLevel) {
+    try { Snd.horn(); } catch (e) { /* audio not ready */ }
+    say(`⭐ ¡Nivel ${newLevel}! Mira las skins nuevas en el Locker 🎽`);
+    if (youP) spawnConfetti(V3(youP.pos.x, 3, youP.pos.z));
+  }
+  if (showLine) showRewardLine(coins, xp);
+  return { coins, xp, level: newLevel, leveled: newLevel > oldLevel };
+}
+function jerseyCanvas(skin) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  const base = skin.base, acc = skin.accent, ink = "#0b1131";
+  const rect = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  const poly = (col, pts) => { g.fillStyle = col; g.beginPath(); pts.forEach((pt, i) => i ? g.lineTo(pt[0], pt[1]) : g.moveTo(pt[0], pt[1])); g.closePath(); g.fill(); };
+  rect(base, 0, 0, 256, 256);
+  switch (skin.pattern) {
+    case "stripes":
+      for (let x = 10; x < 256; x += 68) { rect(acc, x, 0, 32, 256); rect("#005892", x + 36, 0, 4, 256); }
+      break;
+    case "hoops":
+      for (let y = 6; y < 256; y += 42) rect("#f8fafc", 0, y, 256, 15);
+      poly(acc, [[-30, 230], [210, -30], [280, -30], [40, 270]]);
+      poly(ink, [[0, 206], [170, 0], [212, 0], [42, 248]]);
+      break;
+    case "checker":
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if ((x + y) % 2) rect(acc, x * 32, y * 32, 32, 32);
+      break;
+    case "lightning":
+      for (const x of [-50, 35, 120, 205]) {
+        poly(acc, [[x, 0], [x + 66, 0], [x + 26, 96], [x + 58, 90], [x - 18, 256], [x + 12, 138], [x - 28, 146]]);
+        poly(base, [[x + 54, 0], [x + 72, 0], [x + 30, 96], [x + 52, 92]]);
+      }
+      break;
+    case "flames":
+      rect("#3a1027", 0, 0, 256, 256);
+      for (let x = -10; x < 270; x += 34) {
+        const h = 120 + ((x * 37) % 110);
+        poly(base, [[x, 256], [x + 16, 256 - h], [x + 34, 256]]);
+        poly(acc, [[x + 8, 256], [x + 16, 256 - h * 0.55], [x + 26, 256]]);
+      }
+      break;
+    case "waves":
+      for (let y = -30; y < 280; y += 62) {
+        g.fillStyle = acc; g.beginPath(); g.moveTo(0, y + 58);
+        for (let x = 0; x <= 256; x += 32) g.lineTo(x, y + Math.sin(x / 24) * 14);
+        for (let x = 256; x >= 0; x -= 32) g.lineTo(x, y + 38 + Math.sin(x / 24) * 14);
+        g.closePath(); g.fill();
+      }
+      break;
+    case "flowers":
+      g.font = "34px serif"; g.fillStyle = "#982458"; g.textAlign = "center";
+      for (let i = 0; i < 22; i++) g.fillText("✿", (i * 83) % 242 + 7, (i * 47) % 240 + 34);
+      break;
+    case "chevrons":
+      for (let y = -18; y < 250; y += 44) poly(ink, [[0, y], [128, y + 48], [256, y], [256, y + 20], [128, y + 68], [0, y + 20]]);
+      break;
+    case "sunburst":
+      for (let i = 0; i < 16; i++) {
+        const a1 = i * Math.PI / 8, a2 = a1 + 0.23;
+        poly(i % 2 ? acc : base, [[128, 118], [128 + 280 * Math.cos(a1), 118 + 280 * Math.sin(a1)], [128 + 280 * Math.cos(a2), 118 + 280 * Math.sin(a2)]]);
+      }
+      break;
+    case "champion":
+      for (let y = -20; y < 250; y += 42) poly("#41385b", [[0, y], [128, y + 46], [256, y], [256, y + 20], [128, y + 66], [0, y + 20]]);
+      rect(acc, 12, 0, 7, 256); rect(acc, 237, 0, 7, 256);
+      g.fillStyle = "#41385b"; g.font = "26px Arial"; g.textAlign = "center"; g.fillText("★ ★ ★", 128, 84);
+      break;
+    case "orbit":
+      rect("#0b0b24", 0, 0, 256, 256);
+      g.strokeStyle = acc; g.lineWidth = 11;
+      for (let r = 42; r < 310; r += 38) { g.beginPath(); g.ellipse(128, 128, r, r * 0.48, -0.7, 0, Math.PI * 2); g.stroke(); }
+      g.fillStyle = "#ffffff"; g.font = "30px Arial"; g.textAlign = "center"; g.fillText("★", 128, 84);
+      break;
+    case "aurora":
+      rect("#101542", 0, 0, 256, 256);
+      for (let x = 0; x < 256; x += 16) {
+        const w = Math.sin(x / 32) * 38;
+        rect(x % 32 ? "#784af0" : "#326bce", x, 44 + w, 13, 160);
+        rect(acc, x, 34 + w, 8, 48);
+        rect("#d9fff5", x, 34 + w, 8, 8);
+      }
+      break;
+    case "lightningcc":
+      rect("#ffffff", 0, 0, 256, 256);
+      for (const side of [0, 1]) {
+        const ex = side ? 256 : 0, dir = side ? -1 : 1;
+        poly("#101cf2", [[ex, 0], [ex + dir * 104, 0], [ex, 62]]);
+        poly("#ed1034", [[ex, 0], [ex + dir * 46, 0], [ex + dir * 30, 8], [ex, 14]]);
+        poly("#ef123e", [[ex, 84], [ex + dir * 30, 146], [ex + dir * 44, 256], [ex, 256]]);
+        poly("#101cf2", [[ex, 96], [ex + dir * 38, 150], [ex + dir * 26, 256], [ex, 256]]);
+      }
+      g.fillStyle = "#101cf2"; g.beginPath(); g.arc(128, -76, 112, 0, Math.PI * 2); g.fill();
+      break;
+    case "owner":
+      for (let y = -18; y < 250; y += 44) poly("#41385b", [[0, y], [128, y + 48], [256, y], [256, y + 20], [128, y + 68], [0, y + 20]]);
+      g.fillStyle = "#fff3c4"; g.font = "54px serif"; g.textAlign = "center"; g.fillText("♛", 128, 130);
+      break;
+    default: // classic WAS green with center band
+      rect(acc, 110, 0, 36, 256);
+      rect("#f5c518", 104, 0, 5, 256); rect("#f5c518", 147, 0, 5, 256);
+  }
+  poly(ink, [[104, 0], [152, 0], [128, 34]]);
+  rect(ink, 0, 240, 256, 16);
+  rect("#f5c518", 0, 243, 256, 5);
+  g.fillStyle = acc; g.font = "700 30px Arial"; g.textAlign = "center"; g.fillText("★", 128, 98);
+  return c;
+}
+const jerseyTexCache = new Map();
+function jerseyTexture(skin) {
+  const sk = typeof skin === "string" ? catalogItem("jersey", skin) : skin;
+  if (!jerseyTexCache.has(sk.id)) {
+    const tex = new THREE.CanvasTexture(jerseyCanvas(sk));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    jerseyTexCache.set(sk.id, tex);
+  }
+  return jerseyTexCache.get(sk.id);
+}
+function ballCanvas(skin) {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 128;
+  const g = c.getContext("2d");
+  const base = skin.base, acc = skin.accent;
+  g.fillStyle = base; g.fillRect(0, 0, 256, 128);
+  const pentagon = (x, y, r, col) => {
+    g.fillStyle = col; g.beginPath();
+    for (let k = 0; k < 5; k++) {
+      const a = k / 5 * Math.PI * 2 - Math.PI / 2;
+      const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+      k === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+    }
+    g.closePath(); g.fill();
+  };
+  switch (skin.pattern) {
+    case "aurora":
+      for (let y = 0; y < 128; y += 18) {
+        g.fillStyle = y % 36 ? acc : "#326bce";
+        g.beginPath(); g.moveTo(0, y + 10);
+        for (let x = 0; x <= 256; x += 32) g.lineTo(x, y + Math.sin(x / 26 + y) * 6);
+        g.lineTo(256, y + 24); g.lineTo(0, y + 24); g.closePath(); g.fill();
+      }
+      break;
+    case "inferno":
+      g.fillStyle = "#ffd337";
+      for (let x = 0; x < 256; x += 24) { g.beginPath(); g.moveTo(x, 128); g.lineTo(x + 12, 58 + (x % 3) * 14); g.lineTo(x + 24, 128); g.closePath(); g.fill(); }
+      break;
+    case "ice":
+      g.fillStyle = acc;
+      for (let i = 0; i < 26; i++) {
+        const x = (i * 61) % 256, y = (i * 37) % 118;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + 18, y + 8); g.lineTo(x + 4, y + 20); g.closePath(); g.fill();
+      }
+      break;
+    case "galaxy":
+      for (let i = 0; i < 70; i++) {
+        g.fillStyle = i % 3 ? "#ffffff" : acc;
+        g.beginPath(); g.arc((i * 47) % 256, (i * 31) % 128, i % 4 === 0 ? 2.4 : 1.3, 0, Math.PI * 2); g.fill();
+      }
+      pentagon(64, 64, 22, acc); pentagon(192, 52, 18, "#ffffff");
+      break;
+    case "gold":
+      for (let i = 0; i < 10; i++) pentagon((i * 71) % 256, (i * 43) % 118 + 8, 15, acc);
+      g.fillStyle = "#ffffff";
+      for (let i = 0; i < 24; i++) { g.beginPath(); g.arc((i * 53) % 256, (i * 29) % 128, 2, 0, Math.PI * 2); g.fill(); }
+      break;
+    default:
+      for (let i = 0; i < 16; i++) pentagon((i * 67) % 256, (i * 41) % 118 + 8, rand(9, 15), acc);
+  }
+  return c;
+}
+const ballTexCache = new Map();
+function ballTexture(skin) {
+  const sk = typeof skin === "string" ? catalogItem("ball", skin) : skin;
+  if (!ballTexCache.has(sk.id)) {
+    const tex = new THREE.CanvasTexture(ballCanvas(sk));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    ballTexCache.set(sk.id, tex);
+  }
+  return ballTexCache.get(sk.id);
+}
+function clearGroup(grp) {
+  while (grp.children.length) {
+    const child = grp.children[0];
+    grp.remove(child);
+    child.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); if (o.material && o.material.dispose) o.material.dispose(); } });
+  }
+}
+function gearBox(parent, w, h, d, color, x, y, z, opts = {}) {
+  const mat = opts.basic ? new THREE.MeshBasicMaterial({ color: hexInt(color) }) : new THREE.MeshStandardMaterial({ color: hexInt(color), roughness: 0.55 });
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  if (opts.rx) m.rotation.x = opts.rx;
+  if (opts.rz) m.rotation.z = opts.rz;
+  parent.add(m);
+  return m;
+}
+function gearCyl(parent, rt, rb, h, color, x, y, z) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 12), new THREE.MeshStandardMaterial({ color: hexInt(color), roughness: 0.6 }));
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+function gearSphere(parent, r, color, x, y, z, sy = 1) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshStandardMaterial({ color: hexInt(color), roughness: 0.8 }));
+  m.position.set(x, y, z);
+  m.scale.y = sy;
+  parent.add(m);
+  return m;
+}
+function buildAccessories(grp, look) {
+  clearGroup(grp);
+  const hair = look.hair, hat = look.hat, glasses = look.glasses;
+  // hair styles (head center ≈ (0.02, 2.10, 0), forward = +x)
+  if (hair.style === 1) {
+    for (let i = -2; i <= 2; i++) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.34, 6), new THREE.MeshStandardMaterial({ color: hexInt(hair.color), roughness: 0.85 }));
+      cone.position.set(0.02, 2.42, i * 0.13);
+      cone.rotation.x = -i * 0.22;
+      grp.add(cone);
+    }
+  } else if (hair.style === 2) {
+    gearBox(grp, 0.56, 0.32, 0.11, hair.color, 0.0, 2.44, 0);
+  } else if (hair.style === 3) {
+    [[-0.14, 2.34, 0.16], [0.1, 2.38, 0.12], [-0.16, 2.3, -0.14], [0.12, 2.36, -0.15], [0.0, 2.42, 0.0]].forEach(([x, y, z]) => gearSphere(grp, 0.12, hair.color, x, y, z));
+  } else if (hair.style === 4) {
+    gearSphere(grp, 0.285, hair.color, 0.0, 2.17, 0, 0.55);
+  }
+  // hats
+  if (hat.style === 1) {
+    gearBox(grp, 0.52, 0.2, 0.52, hat.color, 0.02, 2.4, 0);
+    gearBox(grp, 0.36, 0.05, 0.42, hat.color, 0.34, 2.36, 0);
+  } else if (hat.style === 2) {
+    gearSphere(grp, 0.3, hat.color, 0.02, 2.34, 0, 0.62);
+    gearCyl(grp, 0.3, 0.3, 0.09, hat.color, 0.02, 2.26, 0);
+  } else if (hat.style === 3) {
+    gearCyl(grp, 0.24, 0.24, 0.36, hat.color, 0.02, 2.58, 0);
+    gearCyl(grp, 0.39, 0.39, 0.045, hat.color, 0.02, 2.41, 0);
+  } else if (hat.style === 4) {
+    gearCyl(grp, 0.27, 0.29, 0.2, hat.color, 0.02, 2.46, 0);
+    for (let j = 0; j < 6; j++) {
+      const a = j / 6 * Math.PI * 2;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.24, 5), new THREE.MeshStandardMaterial({ color: hexInt(hat.color), roughness: 0.35, metalness: 0.4 }));
+      cone.position.set(Math.cos(a) * 0.21, 2.65, Math.sin(a) * 0.21);
+      grp.add(cone);
+    }
+  } else if (hat.style === 5) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.04, 8, 24), new THREE.MeshBasicMaterial({ color: hexInt(hat.color) }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0.02, 2.62, 0);
+    grp.add(ring);
+  }
+  // glasses / visors on the face (+x side)
+  if (glasses.style === 1) gearBox(grp, 0.07, 0.14, 0.44, glasses.color, 0.28, 2.13, 0);
+  else if (glasses.style === 2) gearBox(grp, 0.06, 0.11, 0.48, glasses.color, 0.29, 2.14, 0, { basic: true });
+  else if (glasses.style === 3) gearBox(grp, 0.06, 0.12, 0.48, glasses.color, 0.29, 2.14, 0, { basic: true });
+}
+function applyLookToMesh(mesh, ids) {
+  if (!mesh || !mesh.hairMat) return;
+  const look = lookItems(ids);
+  mesh.hairMat.color.setHex(hexInt(look.hair.color));
+  if (mesh.shoeMat) mesh.shoeMat.color.setHex(hexInt(look.boots.color));
+  if (mesh.sockMat) mesh.sockMat.color.setHex(hexInt(look.socks.color));
+  if (mesh.gearGroup) buildAccessories(mesh.gearGroup, look);
+}
+function applyCosmetics() {
+  const jersey = catalogItem("jersey", profile.equipped.jersey);
+  const shortsCol = hexInt(jersey.shorts || "#0b0f0c");
+  for (const p of players) {
+    if (p.team === 0 && p.role !== "GK") {
+      p.mesh.shirtMat.map = jerseyTexture(jersey);
+      p.mesh.shirtMat.color.setHex(0xffffff);
+      p.mesh.shirtMat.needsUpdate = true;
+      p.mesh.shortsMat.color.setHex(shortsCol);
+    }
+  }
+  if (youP) {
+    applyLookToMesh(youP.mesh, equippedLookIds());
+    if (youP.mesh.skinMat) fpSkinMat.color.copy(youP.mesh.skinMat.color);
+  }
+  const look = lookItems(equippedLookIds());
+  fpSockMat.color.setHex(hexInt(look.socks.color));
+  fpSleeveMat.map = jerseyTexture(jersey);
+  fpSleeveMat.color.setHex(0xffffff);
+  fpSleeveMat.needsUpdate = true;
+  fpShortsMat.color.setHex(shortsCol);
+  fpBootMat.color.setHex(hexInt(look.boots.color));
+  fpGoldMat.color.setHex(hexInt(jersey.accent || "#f5c518"));
+  if (ball.mesh) {
+    ball.mesh.material.map = ballTexture(profile.equipped.ball);
+    ball.mesh.material.needsUpdate = true;
+  }
+  saveProfile();
+  updateProfileUI();
+  if (G.lockerOpen) renderLocker();
+}
+
 
 // ---------- Audio (generated, no assets) ----------
 const Snd = {
@@ -566,11 +1004,15 @@ buildGoal(1);
 const SKINS = [0xf2c89b, 0xe0ac84, 0xc68642, 0x8d5524, 0xffdbac, 0xa0663a];
 const HAIRS = [0x1a120b, 0x3b2314, 0x0d0d0d, 0x6b4423, 0xb08d57, 0x241a12];
 
-function createPlayerMesh(kit, idx) {
+function createPlayerMesh(kit, idx, lookIds) {
   const grp = new THREE.Group();
   const skinMat = new THREE.MeshStandardMaterial({ color: SKINS[idx % SKINS.length], roughness: 0.75 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: HAIRS[idx % HAIRS.length], roughness: 0.95 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: kit.shirt, roughness: 0.85 });
+  const look = lookItems(lookIds || lookIdsForSeed(idx));
+  const hairMat = new THREE.MeshStandardMaterial({ color: hexInt(look.hair.color), roughness: 0.9 });
+  const skinObj = kit.skin ? catalogItem("jersey", kit.skin) : null;
+  const shirtMat = new THREE.MeshStandardMaterial(skinObj
+    ? { map: jerseyTexture(skinObj), color: 0xffffff, roughness: 0.85 }
+    : { color: kit.shirt, roughness: 0.85 });
   const shortsMat = new THREE.MeshStandardMaterial({ color: kit.shorts, roughness: 0.9 });
   const accentMat = new THREE.MeshStandardMaterial({ color: kit.accent, roughness: 0.6 });
 
@@ -593,12 +1035,16 @@ function createPlayerMesh(kit, idx) {
 
   const legGeo = new THREE.CylinderGeometry(0.085, 0.105, 0.92, 8);
   legGeo.translate(0, -0.46, 0);
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.5 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: hexInt(look.boots.color), roughness: 0.45 });
+  const sockMat = new THREE.MeshStandardMaterial({ color: hexInt(look.socks.color), roughness: 0.9 });
   const mkLeg = (z) => {
     const leg = new THREE.Mesh(legGeo, skinMat);
     leg.position.set(0, 0.95, z);
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.10, 0.14), shoeMat);
-    shoe.position.set(0.06, -0.92, 0);
+    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.118, 0.42, 8), sockMat);
+    sock.position.y = -0.68;
+    leg.add(sock);
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.11, 0.15), shoeMat);
+    shoe.position.set(0.07, -0.92, 0);
     leg.add(shoe);
     grp.add(leg);
     return leg;
@@ -618,9 +1064,13 @@ function createPlayerMesh(kit, idx) {
   };
   const armL = mkArm(0.44), armR = mkArm(-0.44);
 
+  const gearGroup = new THREE.Group();
+  grp.add(gearGroup);
+  buildAccessories(gearGroup, look);
+
   grp.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   scene.add(grp);
-  return { grp, legL, legR, armL, armR, shirtMat, shortsMat };
+  return { grp, legL, legR, armL, armR, shirtMat, shortsMat, skinMat, hairMat, shoeMat, sockMat, gearGroup };
 }
 
 function disposePlayers() {
@@ -640,9 +1090,10 @@ function disposePlayers() {
 function createPlayers(format = G.format) {
   disposePlayers();
   const def = FORMATS[format] || FORMATS[2];
+  const equippedJersey = catalogItem("jersey", profile.equipped.jersey);
   const wasKit = (role) => role === "GK"
     ? { shirt: 0xf5c518, shorts: 0x111111, accent: 0x111111 }
-    : { shirt: 0x16c24d, shorts: 0x0b0f0c, accent: 0xffffff };
+    : { shirt: 0xffffff, shorts: hexInt(equippedJersey.shorts || "#0b0f0c"), accent: hexInt(equippedJersey.accent || "#ffffff"), skin: equippedJersey.id };
   const oppKit = (role) => role === "GK"
     ? { shirt: 0x7c3aed, shorts: 0x111111, accent: 0xffffff }
     : { shirt: OPPONENTS[G.opponent].shirt, shorts: OPPONENTS[G.opponent].shorts, accent: 0xffffff };
@@ -651,7 +1102,7 @@ function createPlayers(format = G.format) {
     const [role, lx, lz, isYou] = defn;
     const dir = team === 0 ? 1 : -1;
     const kit = team === 0 ? wasKit(role) : oppKit(role);
-    const mesh = createPlayerMesh(kit, players.length + 1);
+    const mesh = createPlayerMesh(kit, players.length + 1, isYou ? equippedLookIds() : lookIdsForSeed(players.length + 1));
     const ply = {
       team, role, dir, idx: i, isYou: !!isYou,
       home: V3(dir * lx, 0, lz),
@@ -704,6 +1155,18 @@ const ZONES = [
 ];
 const zonePads = [];
 const planetOrnaments = [];
+const stationPads = [];
+const ninjaRings = [];
+const NINJA_POINTS = [[-39, -16.5], [-35, -23.5], [-29, -17], [-26, -22.5], [-31, -19], [-36, -17.5]];
+const STATIONS = [
+  { id: "tc-target", name: "Target Practice", sub: "🎯 TARGETS", x: -27, z: -20, color: 0x3b82f6, bg: "#1e3a5f", fg: "#ffffff", kind: "training", variant: "target", label: "TRAINING CENTER · TARGET PRACTICE" },
+  { id: "tc-keeper", name: "Robokeeper", sub: "🧤 GOALKEEPER", x: -32, z: -15.3, color: 0x22d3ee, bg: "#083344", fg: "#cffafe", kind: "training", variant: "keeper", label: "TRAINING CENTER · ROBOKEEPER" },
+  { id: "tc-darts", name: "Soccer Dart", sub: "🎯 DARTBOARD", x: -37, z: -20, color: 0xf43f5e, bg: "#4c0519", fg: "#ffe4e6", kind: "training", variant: "darts", label: "TRAINING CENTER · SOCCER DART" },
+  { id: "ninja", name: "Ninja Course", sub: "🥷 OBSTACLES", x: -32, z: -24.6, color: 0x2dd4bf, bg: "#042f2e", fg: "#ccfbf1", kind: "ninja" },
+  { id: "locker", name: "WAS Locker", sub: "👕 SKINS · PACKS", x: -34.6, z: -21.4, color: 0xf5c518, bg: "#3f3205", fg: "#fef3c7", kind: "locker" },
+  { id: "planet-darts", name: "Planet Darts", sub: "🪐 ARCADE", x: 32, z: -15.0, color: 0xa855f7, bg: "#3b1454", fg: "#e9d5ff", kind: "training", variant: "darts", label: "SOCCER PLANET · DART GALLERY" },
+  { id: "wetball", name: "Wet Ball", sub: "💧 SLIPPERY TOUCH", x: -34, z: 7.6, color: 0x38bdf8, bg: "#075985", fg: "#e0f2fe", kind: "wet" },
+];
 const npcs = [];
 
 (function buildHubWorld() {
@@ -933,21 +1396,215 @@ const npcs = [];
     scene.add(st);
     planetOrnaments.push(st);
   });
+  // station pads (sub-activities inside each zone, like the real game's parks)
+  for (const st of STATIONS) {
+    const pad = new THREE.Mesh(
+      new THREE.CircleGeometry(1.75, 26),
+      new THREE.MeshBasicMaterial({ color: st.color, transparent: true, opacity: 0.88 })
+    );
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(st.x, 0.08, st.z);
+    scene.add(pad);
+    stationPads.push(pad);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.75, 0.07, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(st.x, 0.09, st.z);
+    scene.add(ring);
+    const toC = V3(-st.x, 0, -st.z).normalize();
+    const signPos = V3(st.x + toC.x * 2.4, 2.0, st.z + toC.z * 2.4);
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.7, 0.98),
+      new THREE.MeshBasicMaterial({ map: boardTexture(st.bg, st.fg, st.name.toUpperCase(), st.sub, "#f5c518") })
+    );
+    sign.position.copy(signPos);
+    sign.lookAt(0, 1.8, 0);
+    scene.add(sign);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 2.0, 8), hubDarkMat);
+    pole.position.set(signPos.x + toC.x * 0.25, 1.0, signPos.z + toC.z * 0.25);
+    scene.add(pole);
+  }
+
+  // Ninja Course checkpoint rings (Training Center agility run)
+  for (const pt of NINJA_POINTS) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.07, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(pt[0], 0.16, pt[1]);
+    ring.visible = false;
+    scene.add(ring);
+    ninjaRings.push(ring);
+  }
+  // training hurdles + mannequins
+  function hurdle(x, z, rotY) {
+    const grp = new THREE.Group();
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.09), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 }));
+    bar.position.y = 0.62; bar.castShadow = true;
+    grp.add(bar);
+    [-0.5, 0, 0.5].forEach((lx) => {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.1), new THREE.MeshStandardMaterial({ color: 0xff6b1a, roughness: 0.7 }));
+      stripe.position.set(lx, 0.62, 0);
+      grp.add(stripe);
+    });
+    [-0.65, 0.65].forEach((lx) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.62, 0.3), hubDarkMat);
+      leg.position.set(lx, 0.31, 0);
+      grp.add(leg);
+    });
+    grp.position.set(x, 0, z);
+    grp.rotation.y = rotY;
+    scene.add(grp);
+  }
+  hurdle(-36, -17.5, 0.4);
+  hurdle(-28, -22.8, -0.3);
+  function mannequin(x, z) {
+    const grp = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.4, 0.1, 12), hubDarkMat);
+    base.position.y = 0.05;
+    grp.add(base);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 1.05, 12), new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.8 }));
+    body.position.y = 0.62; body.castShadow = true;
+    grp.add(body);
+    const headM = new THREE.Mesh(new THREE.SphereGeometry(0.21, 12, 10), new THREE.MeshStandardMaterial({ color: 0xf2c89b, roughness: 0.8 }));
+    headM.position.y = 1.32;
+    grp.add(headM);
+    grp.position.set(x, 0, z);
+    scene.add(grp);
+  }
+  mannequin(-30, -16.8);
+  mannequin(-34, -22.5);
+
+  // Main Field floodlights
+  function floodlight(x, z) {
+    const grp = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 7, 8), hubDarkMat);
+    pole.position.y = 3.5;
+    grp.add(pole);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.55, 0.22), hubDarkMat);
+    head.position.y = 7.1;
+    grp.add(head);
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff6c9 });
+    [-0.55, 0, 0.55].forEach((lx) => {
+      const lampBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.06), lampMat);
+      lampBox.position.set(lx, 7.1, 0.14);
+      grp.add(lampBox);
+    });
+    grp.position.set(x, 0, z);
+    grp.lookAt(0, 0, 0);
+    scene.add(grp);
+  }
+  floodlight(-27, -18); floodlight(27, -18); floodlight(-27, 18); floodlight(27, 18);
+
+  // Kick Central street cage + graffiti wall
+  const cageMat = hubDarkMat;
+  [[26, -6], [26, 6], [42, -6], [42, 6]].forEach(([x, z]) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 3, 8), cageMat);
+    post.position.set(x, 1.5, z);
+    post.castShadow = true;
+    scene.add(post);
+  });
+  [[34, -6, 16, 0], [34, 6, 16, 0]].forEach(([x, z, len]) => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.09, 0.09), cageMat);
+    rail.position.set(x, 3, z);
+    scene.add(rail);
+  });
+  [[26, 0], [42, 0]].forEach(([x, z]) => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 12), cageMat);
+    rail.position.set(x, 3, z);
+    scene.add(rail);
+  });
+  const graffiti = new THREE.Mesh(
+    new THREE.PlaneGeometry(9, 1.9),
+    new THREE.MeshBasicMaterial({ map: boardTexture("#26262b", "#ffb37a", "KICK CENTRAL", "STREET 1V1 · GRAB A SKIN · GO!", "#ff6b1a") })
+  );
+  graffiti.position.set(42.3, 2.1, 0);
+  graffiti.rotation.y = -Math.PI / 2;
+  scene.add(graffiti);
+
+  // Beachside palms, surfboard, cooler and the Wet Ball splash pad
+  const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x2f9e4f, roughness: 0.9, side: THREE.DoubleSide });
+  function palm(x, z, lean) {
+    const grp = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.19, 4.4, 8), woodMat);
+    trunk.position.y = 2.2;
+    trunk.rotation.z = lean;
+    trunk.castShadow = true;
+    grp.add(trunk);
+    const topX = -Math.sin(lean) * 4.4, topY = Math.cos(lean) * 4.4;
+    for (let i = 0; i < 7; i++) {
+      const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.3, 2.1, 5), palmLeafMat);
+      const a = i / 7 * Math.PI * 2;
+      leaf.position.set(topX + Math.cos(a) * 0.85, topY - 0.15, Math.sin(a) * 0.85);
+      leaf.rotation.set(Math.sin(a) * 1.05, 0, -Math.cos(a) * 1.05 + lean);
+      leaf.scale.set(1, 1, 0.35);
+      grp.add(leaf);
+    }
+    grp.position.set(x, 0, z);
+    scene.add(grp);
+  }
+  palm(-40, 6, 0.18); palm(-31, -6, -0.14); palm(-40, -5, 0.1);
+  const surf = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.1, 0.12), new THREE.MeshStandardMaterial({ color: 0xff6b1a, roughness: 0.5 }));
+  surf.position.set(-38.6, 1.0, 5.4);
+  surf.rotation.set(0, 0.5, 0.18);
+  surf.castShadow = true;
+  scene.add(surf);
+  const cooler = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.55), new THREE.MeshStandardMaterial({ color: 0xd92b2b, roughness: 0.6 }));
+  cooler.position.set(-35.4, 0.25, 4.7);
+  cooler.castShadow = true;
+  scene.add(cooler);
+  const coolerLid = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 0.6), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
+  coolerLid.position.set(-35.4, 0.55, 4.7);
+  scene.add(coolerLid);
+  const splash = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 0.08, 26), new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.25, transparent: true, opacity: 0.75 }));
+  splash.position.set(-34, 0.1, 7.6);
+  splash.receiveShadow = true;
+  scene.add(splash);
+  const splashRing = new THREE.Mesh(new THREE.TorusGeometry(3, 0.05, 8, 36), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  splashRing.rotation.x = Math.PI / 2;
+  splashRing.position.set(-34, 0.15, 7.6);
+  scene.add(splashRing);
+
+  // Soccer Planet arcade cabinets + neon arch
+  function cabinet(x, z, color) {
+    const grp = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.9, 0.8), new THREE.MeshStandardMaterial({ color: 0x1e1033, roughness: 0.6 }));
+    body.position.y = 0.95; body.castShadow = true;
+    grp.add(body);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.72), new THREE.MeshBasicMaterial({ color }));
+    screen.position.set(0, 1.32, 0.41);
+    grp.add(screen);
+    const marquee = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.26, 0.82), new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.5, emissive: 0x4a3500 }));
+    marquee.position.y = 2.02;
+    grp.add(marquee);
+    grp.position.set(x, 0, z);
+    grp.lookAt(32, 0, -20);
+    scene.add(grp);
+  }
+  cabinet(25.5, -24, 0x22d3ee); cabinet(38.5, -24, 0xf472b6); cabinet(25.5, -16, 0xa3e635); cabinet(38.5, -16, 0xfb923c);
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.12, 10, 32, Math.PI), new THREE.MeshStandardMaterial({ color: 0xa855f7, roughness: 0.4, emissive: 0x3b1454 }));
+  arch.rotation.y = Math.PI / 2;
+  arch.position.set(24.8, 0, -20);
+  scene.add(arch);
+
 })();
 
 // wandering park visitors (social hangout vibe)
 const npcKits = [
-  { shirt: 0xff6b1a, shorts: 0x222222, accent: 0xffffff },
-  { shirt: 0x3b82f6, shorts: 0xffffff, accent: 0xffffff },
-  { shirt: 0xf5c518, shorts: 0x14532d, accent: 0x14532d },
-  { shirt: 0xa855f7, shorts: 0x111111, accent: 0xffffff },
-  { shirt: 0xffffff, shorts: 0xd92038, accent: 0xd92038 },
-  { shirt: 0x14b8a6, shorts: 0x111111, accent: 0xffffff },
-  { shirt: 0xec4899, shorts: 0xffffff, accent: 0x111111 },
-  { shirt: 0x84cc16, shorts: 0x3f3f46, accent: 0xffffff },
+  { shirt: 0xff6b1a, shorts: 0x222222, accent: 0xffffff, skin: "inferno" },
+  { shirt: 0x3b82f6, shorts: 0xffffff, accent: 0xffffff, skin: "sky" },
+  { shirt: 0xf5c518, shorts: 0x14532d, accent: 0x14532d, skin: "champion" },
+  { shirt: 0xa855f7, shorts: 0x111111, accent: 0xffffff, skin: "plasma" },
+  { shirt: 0xffffff, shorts: 0xd92038, accent: 0xd92038, skin: "lightning" },
+  { shirt: 0x14b8a6, shorts: 0x111111, accent: 0xffffff, skin: "aurora" },
+  { shirt: 0xec4899, shorts: 0xffffff, accent: 0x111111, skin: "sakura" },
+  { shirt: 0x84cc16, shorts: 0x3f3f46, accent: 0xffffff, skin: "venom" },
 ];
 function createNPC(x, z, kit, idx) {
-  const mesh = createPlayerMesh(kit, idx);
+  const mesh = createPlayerMesh(kit, idx, lookIdsForSeed(idx));
   const npc = {
     mesh, pos: V3(x, 0, z), vel: V3(),
     facing: rand(0, Math.PI * 2), phase: rand(0, 6),
@@ -1008,6 +1665,7 @@ function updateNPCs(dt) {
 const fpLegs = new THREE.Group();
 camera.add(fpLegs);
 const fpSockMat = new THREE.MeshStandardMaterial({ color: 0x16c24d, roughness: 0.85 });
+const fpSleeveMat = new THREE.MeshStandardMaterial({ color: 0x16c24d, roughness: 0.85 });
 const fpShortsMat = new THREE.MeshStandardMaterial({ color: 0x0b0f0c, roughness: 0.9 });
 const fpBootMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.35 });
 const fpGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.4 });
@@ -1032,7 +1690,7 @@ function makeFPLeg(x) {
 }
 function makeFPArm(x) {
   const pivot = new THREE.Group();
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.115, 0.30, 10), fpSockMat);
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.115, 0.30, 10), fpSleeveMat);
   sleeve.position.y = -0.13;
   pivot.add(sleeve);
   const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.42, 10), fpSkinMat);
@@ -1057,7 +1715,7 @@ function triggerKick(power = 1) {
   if (power >= 0.8 && navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* noop */ } }
 }
 function updateFPLegs(dt) {
-  const active = G.camMode === "fp" && (G.mode === "playing" || G.mode === "goal");
+  const active = G.camMode === "fp" && (G.mode === "playing" || G.mode === "goal" || G.mode === "hub");
   fpLegs.visible = active;
   if (!youP) return;
   if (!active) { kickAnimT = 0; return; }
@@ -1082,7 +1740,7 @@ function updateFPLegs(dt) {
 // ---------- Ball ----------
 ball.mesh = new THREE.Mesh(
   new THREE.SphereGeometry(BALL_R, 24, 18),
-  new THREE.MeshStandardMaterial({ map: ballTex, roughness: 0.55 })
+  new THREE.MeshStandardMaterial({ map: ballTexture(profile.equipped.ball), roughness: 0.45 })
 );
 ball.mesh.castShadow = true;
 ball.mesh.position.copy(ball.pos);
@@ -1114,6 +1772,71 @@ targetCenters.forEach((c, i) => {
 });
 targetGroup.visible = false;
 scene.add(targetGroup);
+
+// Soccer Dart board (Training Center / Soccer Planet)
+function dartTexture(planet) {
+  return canvasTex(512, 512, (g) => {
+    const cx = 256, cy = 256;
+    g.fillStyle = planet ? "#2e1065" : "#111827";
+    g.fillRect(0, 0, 512, 512);
+    const rings = [[248, "#0f172a"], [208, planet ? "#7c3aed" : "#16a34a"], [168, "#f8fafc"], [126, "#dc2626"], [86, planet ? "#f5c518" : "#111827"], [46, "#16a34a"], [20, "#dc2626"]];
+    for (const [r, col] of rings) {
+      g.fillStyle = col;
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
+    }
+    g.strokeStyle = planet ? "#f5c518" : "#e5e7eb";
+    g.lineWidth = 6;
+    g.beginPath(); g.arc(cx, cy, 248, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 3;
+    g.beginPath(); g.moveTo(cx, 8); g.lineTo(cx, 504); g.moveTo(8, cy); g.lineTo(504, cy); g.stroke();
+    g.fillStyle = "#ffffff";
+    g.font = "700 34px Oswald, Arial";
+    g.textAlign = "center";
+    g.fillText("20", cx, 42);
+    g.fillText("3", cx, 492);
+    g.fillText("6", 36, cy + 12);
+    g.fillText("10", 482, cy + 12);
+  });
+}
+const dartTexClassic = dartTexture(false);
+const dartTexPlanet = dartTexture(true);
+const dartboard = new THREE.Mesh(
+  new THREE.PlaneGeometry(3.6, 3.6),
+  new THREE.MeshBasicMaterial({ map: dartTexClassic })
+);
+dartboard.position.set(FIELD_X + 0.55, 1.55, 0);
+dartboard.rotation.y = -Math.PI / 2;
+dartboard.visible = false;
+scene.add(dartboard);
+
+// Robokeeper shooting machine (Training Center)
+const keeperMachine = new THREE.Group();
+{
+  const kmBody = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.5, 1.9), new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.5, metalness: 0.3 }));
+  kmBody.position.y = 0.75;
+  kmBody.castShadow = true;
+  keeperMachine.add(kmBody);
+  const kmBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.27, 1.5, 12), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.5 }));
+  kmBarrel.rotation.z = -Math.PI / 2;
+  kmBarrel.position.set(0.95, 1.25, 0);
+  kmBarrel.castShadow = true;
+  keeperMachine.add(kmBarrel);
+  const kmEye = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  kmEye.position.set(0.67, 1.25, 0);
+  keeperMachine.add(kmEye);
+  const kmSign = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.5), new THREE.MeshBasicMaterial({ map: boardTexture("#083344", "#cffafe", "ROBOKEEPER", "SAVE THE SHOTS!", "#22d3ee") }));
+  kmSign.rotation.y = Math.PI / 2;
+  kmSign.position.set(0.68, 1.95, 0);
+  keeperMachine.add(kmSign);
+  [-0.7, 0.7].forEach((lz) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.5, 8), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+    post.position.set(0.68, 1.68, lz);
+    keeperMachine.add(post);
+  });
+}
+keeperMachine.position.set(10, 0, 0);
+keeperMachine.visible = false;
+scene.add(keeperMachine);
 
 // ---------- Confetti ----------
 const CONF_N = 320;
@@ -1422,7 +2145,7 @@ function userAction() { // pass button / K key
     userControl = false;
     ball.lastTouch = 0;
     G.juggles = (G.juggles || 0) + 1;
-    if (G.beach) { G.scores[0] = G.juggles; updateScoreboard(); }
+    if (G.beach) { G.scores[0] = G.juggles; updateScoreboard(); awardReward(2, 1); }
     triggerKick(0.7);
     Snd.kick(0.5);
     say(`Keepy-uppy x${G.juggles}! ⚽`);
@@ -1713,7 +2436,7 @@ window.addEventListener("pointerup", lookEnd);
 window.addEventListener("pointercancel", lookEnd);
 
 function updateLook(dt) {
-  if (G.mode !== "playing" && G.mode !== "goal") return;
+  if (G.mode !== "playing" && G.mode !== "goal" && G.mode !== "hub") return;
   if (G.camMode === "broadcast") { manualLookT = 0; return; }
   let manual = false;
   if (keys.has("ArrowLeft") || keys.has("KeyQ")) { camYaw -= 2.35 * dt; manual = true; }
@@ -1757,8 +2480,8 @@ function updateScoreboard() {
 }
 function setPossessionLabel() {
   let txt;
-  if (G.beach) txt = `🏖️ ${G.juggles || 0} keepy-uppies`;
-  else if (G.training) txt = `🎯 ${G.trainScore || 0} pts · ${G.trainHits || 0} hits`;
+  if (G.beach) txt = G.wet ? `💧 Wet Ball · ${G.juggles || 0} toques` : `🏖️ ${G.juggles || 0} keepy-uppies`;
+  else if (G.training) txt = G.trainingVariant === "keeper" ? `🧤 ${G.keeperSaves || 0} paradas · ${G.trainScore || 0} pts` : `🎯 ${G.trainScore || 0} pts · ${G.trainHits || 0} hits`;
   else if (userControl) txt = "⭐ You have the ball";
   else if (ball.owner) txt = ball.owner.team === 0 ? "WAS have the ball" : `${OPPONENTS[G.opponent].short} have the ball`;
   else txt = "Loose ball";
@@ -1801,7 +2524,13 @@ function kickoff(teamWithBall) {
 }
 function nearZone() {
   if (!youP) return null;
-  let best = null, bd = 2.6;
+  let best = null, bd = 2.35;
+  for (const st of STATIONS) {
+    const d = distXZ(youP.pos, st);
+    if (d < bd) { bd = d; best = st; }
+  }
+  if (best) return best;
+  bd = 2.6;
   for (const z of ZONES) {
     const d = distXZ(youP.pos, z);
     if (d < bd) { bd = d; best = z; }
@@ -1813,8 +2542,58 @@ function menuSelectedFormat() {
   const v = b ? parseInt(b.dataset.value, 10) : 2;
   return [1, 2, 3].includes(v) ? v : 2;
 }
-function enterZone(z) {
+function refreshNinjaHighlight() {
+  ninjaRings.forEach((r, i) => {
+    if (!G.ninja) { r.material.color.setHex(0x22d3ee); r.scale.setScalar(1); return; }
+    if (i < G.ninja.i) { r.material.color.setHex(0x22c55e); r.scale.setScalar(1); }
+    else if (i === G.ninja.i) { r.material.color.setHex(0x22d3ee); r.scale.setScalar(1.3); }
+    else { r.material.color.setHex(0x64748b); r.scale.setScalar(1); }
+  });
+}
+function stopNinja() {
+  G.ninja = null;
+  for (const r of ninjaRings) r.visible = false;
+}
+function startNinja() {
+  if (G.mode !== "hub" || !youP) return;
+  G.ninja = { i: 0, t: 45 };
+  for (const r of ninjaRings) r.visible = true;
+  refreshNinjaHighlight();
   Snd.init();
+  Snd.whistle(1);
+  say("🥷 Ninja Course: pasa por los 6 anillos antes de que acabe el tiempo");
+}
+function updateNinja(dt) {
+  if (!G.ninja || !youP) return;
+  G.ninja.t -= dt;
+  if (G.ninja.t <= 0) {
+    say("⏰ ¡Tiempo agotado! Vuelve al pad Ninja para reintentar");
+    stopNinja();
+    return;
+  }
+  const pt = NINJA_POINTS[G.ninja.i];
+  if (Math.hypot(youP.pos.x - pt[0], youP.pos.z - pt[1]) < 1.5) {
+    spawnConfetti(V3(pt[0], 1.2, pt[1]));
+    Snd.horn();
+    G.ninja.i++;
+    if (G.ninja.i >= NINJA_POINTS.length) {
+      const coins = 150 + Math.round(Math.max(0, G.ninja.t)) * 3;
+      awardReward(coins, 40);
+      say(`🥷 ¡Ninja completado! +${coins} 🪙`);
+      stopNinja();
+    } else {
+      refreshNinjaHighlight();
+      say(`🥷 ${G.ninja.i + 1}/${NINJA_POINTS.length} — sigue el anillo brillante`);
+    }
+  }
+}
+function enterZone(z) {
+  if (!z) return;
+  Snd.init();
+  if (z.kind === "locker") { openLocker(); return; }
+  if (z.kind === "ninja") { startNinja(); return; }
+  if (z.kind === "wet") { startBeach(true); return; }
+  if (z.kind === "training") { startTraining(z.variant || "target", z.label || z.name.toUpperCase()); return; }
   Snd.whistle(1);
   if (z.id === "main") {
     const mf = menuSelectedFormat();
@@ -1822,31 +2601,32 @@ function enterZone(z) {
     G.playMode = "match";
     startMatch();
   } else if (z.id === "training") {
-    G.playMode = "training";
-    startMatch();
-    G.playMode = "match";
+    startTraining("target", "TRAINING CENTER · TARGET PRACTICE");
   } else if (z.id === "kick") {
     G.format = 1;
     createPlayers(1);
     applyOpponent(G.opponent);
     G.playMode = "match";
     startMatch();
+    announce("KICK CENTRAL", "Cage 1v1 — street rules! 🏀", 2000);
   } else if (z.id === "beach") {
-    startBeach();
+    startBeach(false);
   } else if (z.id === "planet") {
-    G.playMode = "training";
-    G.zoneLabel = "SOCCER PLANET · TARGET GALLERY";
-    startMatch();
-    G.playMode = "match";
+    startTraining("darts", "SOCCER PLANET · DART GALLERY");
   }
 }
 function enterHub() {
   Snd.init();
   G.training = false;
   G.beach = false;
+  G.wet = false;
+  stopNinja();
   G.zoneT = 0;
+  G.stationCooldown = 1.0;
   G.juggles = 0;
   targetGroup.visible = false;
+  dartboard.visible = false;
+  keeperMachine.visible = false;
   for (const ply of players) ply.mesh.grp.visible = true;
   kickoff(0);
   ball.owner = null;
@@ -1873,6 +2653,7 @@ function enterHub() {
   say("Welcome to WAS Park! 🌍 Pick a zone");
 }
 function stepHub(dt) {
+  if (G.lockerOpen) return;
   refreshInput();
   updateLook(dt);
   if (youP) updatePlayer(youP, dt);
@@ -1880,9 +2661,16 @@ function stepHub(dt) {
   updateUserTouch(dt);
   if (ball.ignoreT > 0) ball.ignoreT -= dt;
   updateNPCs(dt);
+  updateNinja(dt);
+  if (G.ninja) { G.zoneT = 0; return; }
+  if (G.stationCooldown > 0) {
+    G.stationCooldown -= dt;
+    G.zoneT = 0;
+    return;
+  }
   const z = nearZone();
   if (z) {
-    if (keys.has("KeyF")) { enterZone(z); return; }
+    if (keys.has("KeyF")) { G.zoneT = 0; enterZone(z); return; }
     G.zoneT = (G.zoneT || 0) + dt;
     if (G.zoneT >= 0.7) { G.zoneT = 0; enterZone(z); }
   } else {
@@ -1898,9 +2686,11 @@ function respawnBeachBall() {
   ball.vel.set(dir.x * 1.5, 4.2, dir.z * 1.5);
   ball.lastTouch = 0;
 }
-function startBeach() {
+function startBeach(wet = false) {
+  G.restartFn = () => startBeach(wet);
   Snd.init();
   G.beach = true;
+  G.wet = wet;
   G.training = false;
   G.scores = [0, 0]; G.shots = [0, 0]; G.possTime = [0, 0];
   G.elapsed = 0; G.stamina = 100; G.lastMinute = -1; G.lastTrainSec = -1;
@@ -1934,7 +2724,7 @@ function startBeach() {
   respawnBeachBall();
   updateScoreboard();
   updateCamButtons();
-  announce("BEACH KEEPY-UPPY", "How many touches in 60 seconds? 🏖️", 2200);
+  announce(wet ? "WET BALL 💧" : "BEACH KEEPY-UPPY", wet ? "Slippery ball — keep it up! 💧" : "How many touches in 60 seconds? 🏖️", 2200);
   Snd.whistle(1);
   setPossessionLabel();
 }
@@ -1957,6 +2747,8 @@ function updateBeach(dt) {
   }
 }
 function endBeach() {
+  const wasWet = G.wet;
+  G.wet = false;
   G.mode = "ended";
   G.beach = false;
   targetGroup.visible = false;
@@ -1964,7 +2756,7 @@ function endBeach() {
   Snd.whistle(3, true);
   Snd.cheer();
   const opp = OPPONENTS[G.opponent];
-  $("endEyebrow").textContent = "Beachside keepy-uppy";
+  $("endEyebrow").textContent = wasWet ? "Wet Ball 💧" : "Beachside keepy-uppy";
   $("endTitle").textContent = G.juggles >= 30 ? "Beach legend! 🏖️" : G.juggles >= 15 ? "Silky touch! ✨" : "Beach session complete";
   $("finalWAS").textContent = G.juggles;
   $("finalOPP").textContent = 0;
@@ -1977,6 +2769,7 @@ function endBeach() {
   $("statPossessionLabel").textContent = "Score";
   $("statGoals").textContent = G.juggles;
   $("statGoalsLabel").textContent = "Total touches";
+  awardReward(G.juggles * 4 + (wasWet ? 100 : 0), 20, true);
   $("endMenu").classList.remove("hidden");
   $("touchControls").classList.add("hidden");
   if (youP) spawnConfetti(V3(youP.pos.x, 3, youP.pos.z));
@@ -2001,17 +2794,24 @@ function respawnTrainingBall() {
   setPossessionLabel();
 }
 
-function startTraining() {
+function startTraining(variant = "target", label = "") {
   Snd.init();
   G.training = true;
+  G.trainingVariant = variant;
   G.beach = false;
+  G.wet = false;
   G.scores = [0, 0]; G.shots = [0, 0]; G.possTime = [0, 0];
   G.elapsed = 0; G.stamina = 100; G.lastMinute = -1;
   G.celebrateTeam = -1; G.juggles = 0;
   G.trainT = G.duration;
   G.trainScore = 0; G.trainHits = 0; G.trainBullseyes = 0;
   G.trainRespawnT = 0; G.trainIdleT = 0; G.lastTrainSec = -1;
-  targetGroup.visible = true;
+  G.keeperT = 1.1; G.keeperAlive = false; G.keeperShots = 0; G.keeperSaves = 0; G.dartScored = false;
+  targetGroup.visible = variant === "target";
+  dartboard.visible = variant === "darts";
+  dartboard.material.map = (label && label.includes("PLANET")) ? dartTexPlanet : dartTexClassic;
+  dartboard.material.needsUpdate = true;
+  keeperMachine.visible = variant === "keeper";
   for (const ply of players) {
     ply.mesh.grp.visible = ply === youP;
     ply.pos.copy(ply.home);
@@ -2027,15 +2827,30 @@ function startTraining() {
   $("endMenu").classList.add("hidden");
   $("hud").classList.remove("hidden");
   if (isTouch) { $("touchControls").classList.remove("hidden"); tryFullscreen(); }
-  respawnTrainingBall();
+  if (variant === "keeper") {
+    if (youP) { youP.pos.set(19, 0, 0); youP.vel.set(0, 0, 0); youP.facing = Math.PI; }
+    camYaw = Math.PI;
+    camPitch = -0.35;
+    manualLookT = 0; bobPhase = 0;
+    ball.pos.set(11.5, 1.25, 0);
+    ball.vel.set(0, 0, 0);
+    snapCamera();
+  } else {
+    respawnTrainingBall();
+  }
   updateScoreboard();
   updateCamButtons();
-  announce(G.zoneLabel || "TARGET PRACTICE", "Hit the rings in the far goal! 🎯", 2200);
-  G.zoneLabel = "";
+  G.restartFn = () => startTraining(variant, label);
+  const titles = { target: "TARGET PRACTICE", keeper: "ROBOKEEPER", darts: "SOCCER DART" };
+  const subs = {
+    target: "Hit the rings in the far goal! 🎯",
+    keeper: "🧤 Stand in the goal and save the robot's shots!",
+    darts: "🎯 Smash the bullseye — 50 pts!",
+  };
+  announce(label || titles[variant] || "TARGET PRACTICE", subs[variant] || subs.target, 2300);
   Snd.whistle(1);
   setPossessionLabel();
 }
-
 function updateTraining(dt) {
   G.trainT -= dt;
   const secs = Math.max(0, Math.ceil(G.trainT));
@@ -2044,11 +2859,14 @@ function updateTraining(dt) {
     $("matchClock").textContent = secs + "s";
   }
   if (G.trainT <= 0) { endTraining(); return; }
+  const variant = G.trainingVariant || "target";
+  if (variant === "keeper") { updateKeeper(dt); return; }
   if (G.trainRespawnT > 0) {
     G.trainRespawnT -= dt;
-    if (G.trainRespawnT <= 0) respawnTrainingBall();
+    if (G.trainRespawnT <= 0) { respawnTrainingBall(); G.dartScored = false; }
     return;
   }
+  if (variant === "darts") { updateDarts(); return; }
   if (ball.pos.x > FIELD_X - 0.4 && Math.abs(ball.pos.z) < GOAL_HALF && ball.pos.y < GOAL_H) {
     let best = 1e9;
     for (const c of targetCenters) best = Math.min(best, ball.pos.distanceTo(c));
@@ -2060,6 +2878,7 @@ function updateTraining(dt) {
       if (bullseye) G.trainBullseyes++;
       G.scores[0] = G.trainScore;
       updateScoreboard();
+      awardReward(pts * 10, bullseye ? 15 : 5);
       spawnConfetti(ball.pos.clone());
       Snd.horn();
       Snd.cheer();
@@ -2082,39 +2901,131 @@ function updateTraining(dt) {
     G.trainIdleT = 0;
   }
 }
-
+function updateDarts() {
+  if (!G.dartScored && ball.pos.x > FIELD_X + 0.2 && Math.abs(ball.pos.z) < 3.4 && ball.pos.y < 3.4) {
+    G.dartScored = true;
+    const r = Math.hypot(ball.pos.y - 1.55, ball.pos.z);
+    const pts = r < 0.34 ? 50 : r < 0.8 ? 25 : r < 1.3 ? 10 : r < 1.8 ? 5 : 2;
+    G.trainScore += pts;
+    G.trainHits++;
+    if (pts === 50) G.trainBullseyes++;
+    G.scores[0] = G.trainScore;
+    updateScoreboard();
+    awardReward(pts * 2, pts >= 25 ? 12 : 4);
+    spawnConfetti(ball.pos.clone());
+    Snd.horn();
+    Snd.cheer();
+    say(pts === 50 ? "🎯 BULLSEYE! 50 pts!" : `🎯 ${pts} pts!`);
+    ball.vel.multiplyScalar(0.12);
+    G.trainRespawnT = 1.1;
+    setPossessionLabel();
+    return;
+  }
+  if (Math.abs(ball.pos.x) > FIELD_X + 1.6 || Math.abs(ball.pos.z) > FIELD_Z + 1) {
+    G.trainRespawnT = 0.7;
+  }
+}
+function launchKeeperBall() {
+  const from = V3(11.5, 1.25, 0);
+  const target = V3(FIELD_X + 0.6, rand(0.45, 1.85), rand(-2.85, 2.85));
+  const T = rand(0.95, 1.15);
+  ball.owner = null; ball.ignore = null; ball.ignoreT = 0;
+  userControl = false;
+  ball.pos.copy(from);
+  ball.vel.set((target.x - from.x) / T, ((target.y - from.y) + 12 * T * T) / T, (target.z - from.z) / T);
+  G.keeperAlive = true;
+  G.keeperShots++;
+  Snd.kick(0.9);
+}
+function updateKeeper(dt) {
+  if (G.trainRespawnT > 0) {
+    G.trainRespawnT -= dt;
+    if (G.trainRespawnT <= 0) {
+      ball.pos.set(11.5, 1.25, 0);
+      ball.vel.set(0, 0, 0);
+      ball.owner = null;
+      userControl = false;
+      G.keeperAlive = false;
+      G.keeperT = rand(0.7, 1.15);
+    }
+    return;
+  }
+  if (!G.keeperAlive) {
+    G.keeperT -= dt;
+    if (G.keeperT <= 0) launchKeeperBall();
+    return;
+  }
+  if (ballNearYou(1.9) && ball.pos.x > 9) {
+    G.trainScore += 3;
+    G.trainHits++;
+    G.keeperSaves = (G.keeperSaves || 0) + 1;
+    G.scores[0] = G.trainScore;
+    updateScoreboard();
+    awardReward(30, 10);
+    ball.vel.set(-Math.abs(ball.vel.x) * 0.35 - 2, rand(2.5, 4.5), ball.vel.z * 0.15 + rand(-2, 2));
+    G.keeperAlive = false;
+    G.trainRespawnT = 1.0;
+    spawnConfetti(ball.pos.clone());
+    Snd.horn();
+    say("🧤 ¡PARADA! +3 pts");
+    setPossessionLabel();
+    return;
+  }
+  if (ball.pos.x > FIELD_X + 0.25 && Math.abs(ball.pos.z) < GOAL_HALF && ball.pos.y < GOAL_H) {
+    G.keeperAlive = false;
+    G.trainRespawnT = 1.1;
+    Snd.horn();
+    say("🤖 ¡El Robokeeper marca! Muévete antes…");
+    setPossessionLabel();
+    return;
+  }
+  if (ball.pos.x > FIELD_X + 1.2 || Math.abs(ball.pos.z) > FIELD_Z + 1 || (ball.pos.y <= BALL_R + 0.02 && ball.vel.length() < 0.9)) {
+    G.keeperAlive = false;
+    G.trainRespawnT = 0.8;
+  }
+}
 function endTraining() {
   G.mode = "ended";
   G.training = false;
   G.beach = false;
+  G.wet = false;
   targetGroup.visible = false;
+  dartboard.visible = false;
+  keeperMachine.visible = false;
   for (const ply of players) ply.mesh.grp.visible = true;
   Snd.whistle(3, true);
   Snd.cheer();
   const opp = OPPONENTS[G.opponent];
-  $("endEyebrow").textContent = "Target practice";
-  $("endTitle").textContent = G.trainScore >= 15 ? "Sniper! 🎯" : G.trainScore >= 8 ? "Sharp shooting! 🎯" : "Training complete";
+  const variant = G.trainingVariant || "target";
+  $("endEyebrow").textContent = variant === "keeper" ? "Robokeeper" : variant === "darts" ? "Soccer Dart" : "Target practice";
+  $("endTitle").textContent = variant === "keeper"
+    ? ((G.keeperSaves || 0) >= 10 ? "Guardian legend! 🧤" : (G.keeperSaves || 0) >= 6 ? "Safe hands! 🧤" : "Robokeeper session complete")
+    : G.trainScore >= 15 ? "Sniper! 🎯" : G.trainScore >= 8 ? "Sharp shooting! 🎯" : "Training complete";
   $("finalWAS").textContent = G.trainScore;
   $("finalOPP").textContent = 0;
   const fb = $("finalOppBadge");
   fb.textContent = opp.short;
   fb.className = "final-badge opp " + opp.badge;
   $("statShots").textContent = G.trainHits;
-  $("statShotsLabel").textContent = "Target hits";
+  $("statShotsLabel").textContent = variant === "keeper" ? "Saves" : variant === "darts" ? "Dart hits" : "Target hits";
   $("statPossession").textContent = G.trainScore + " pts";
   $("statPossessionLabel").textContent = "Points";
-  $("statGoals").textContent = G.trainBullseyes;
-  $("statGoalsLabel").textContent = "Bullseyes";
+  $("statGoals").textContent = variant === "keeper" ? (G.keeperSaves || 0) : G.trainBullseyes;
+  $("statGoalsLabel").textContent = variant === "keeper" ? "Shots saved" : "Bullseyes";
+  awardReward(G.trainScore * 5 + G.trainHits * 5 + 30, 25, true);
   $("endMenu").classList.remove("hidden");
   $("touchControls").classList.add("hidden");
   if (youP) spawnConfetti(V3(youP.pos.x, 3, youP.pos.z));
 }
-
 function startMatch() {
-  if (G.playMode === "training") { startTraining(); return; }
+  G.restartFn = () => startMatch();
+  if (G.playMode && G.playMode !== "match") { startTraining(G.playMode); return; }
   G.training = false;
   G.beach = false;
+  G.wet = false;
   targetGroup.visible = false;
+  dartboard.visible = false;
+  keeperMachine.visible = false;
   for (const ply of players) ply.mesh.grp.visible = true;
   G.juggles = 0;
   Snd.init();
@@ -2147,6 +3058,7 @@ function onGoal(scoringTeam) {
   const opp = OPPONENTS[G.opponent];
   if (scoringTeam === 0) announce("GOAL!", `WAS ${G.scores[0]} – ${G.scores[1]} ${opp.short} · You score!`);
   else announce("GOAL…", `${opp.short} score · WAS ${G.scores[0]} – ${G.scores[1]}`);
+  if (scoringTeam === 0) awardReward(50, 20);
   Snd.whistle(1);
   Snd.cheer();
   Snd.horn();
@@ -2160,7 +3072,10 @@ function endMatch() {
   G.mode = "ended";
   G.training = false;
   G.beach = false;
+  G.wet = false;
   targetGroup.visible = false;
+  dartboard.visible = false;
+  keeperMachine.visible = false;
   for (const ply of players) ply.mesh.grp.visible = true;
   $("statShotsLabel").textContent = "WAS shots";
   $("statPossessionLabel").textContent = "Possession";
@@ -2178,12 +3093,14 @@ function endMatch() {
   const tot = G.possTime[0] + G.possTime[1];
   $("statPossession").textContent = tot > 0.5 ? Math.round((G.possTime[0] / tot) * 100) + "%" : "50%";
   $("statGoals").textContent = G.scores[0];
+  awardReward((G.scores[0] > G.scores[1] ? 180 : G.scores[0] === G.scores[1] ? 80 : 30) + G.scores[0] * 25, G.scores[0] > G.scores[1] ? 60 : 25, true);
   $("endMenu").classList.remove("hidden");
   $("touchControls").classList.add("hidden");
   if (G.scores[0] > G.scores[1]) spawnConfetti(V3(0, 4, 0));
 }
 
 function togglePause() {
+  if (G.lockerOpen) return;
   if (G.mode === "hub") { quitToMenu(); return; }
   if (G.mode === "playing") {
     G.mode = "paused";
@@ -2205,6 +3122,10 @@ function quitToMenu() {
   $("endMenu").classList.add("hidden");
   $("hud").classList.add("hidden");
   $("touchControls").classList.add("hidden");
+  stopNinja();
+  G.wet = false;
+  dartboard.visible = false;
+  keeperMachine.visible = false;
   $("menu").classList.remove("hidden");
   const mfQuit = menuSelectedFormat();
   if (mfQuit !== G.format) { G.format = mfQuit; createPlayers(mfQuit); applyOpponent(G.opponent); }
@@ -2221,13 +3142,13 @@ function stepBallFree(dt) {
   v.y -= 24 * dt;
   if (p.y < BALL_R) {
     p.y = BALL_R;
-    if (Math.abs(v.y) > 1.2) v.y = -v.y * 0.45;
+    if (Math.abs(v.y) > 1.2) v.y = -v.y * ((G.wet && G.mode === "playing") ? 0.72 : 0.45);
     else v.y = 0;
   }
   const airDrag = Math.exp(-0.12 * dt);
   v.x *= airDrag; v.z *= airDrag;
   if (p.y <= BALL_R + 0.001) {
-    const fr = Math.exp(-0.85 * dt);
+    const fr = Math.exp(-((G.wet && G.mode === "playing") ? 0.35 : 0.85) * dt);
     v.x *= fr; v.z *= fr;
     if (Math.hypot(v.x, v.z) < 0.06) { v.x = 0; v.z = 0; }
   }
@@ -2235,7 +3156,7 @@ function stepBallFree(dt) {
   if (p.z > FIELD_Z - BALL_R) { p.z = FIELD_Z - BALL_R; if (v.z > 0) { v.z *= -0.6; wallSound(); } }
   if (p.z < -FIELD_Z + BALL_R) { p.z = -FIELD_Z + BALL_R; if (v.z < 0) { v.z *= -0.6; wallSound(); } }
   // end walls (outside goal mouth / in goal mode net)
-  const inMouth = Math.abs(p.z) < GOAL_HALF && p.y < GOAL_H;
+  const inMouth = (G.training && G.trainingVariant === "darts") ? (Math.abs(p.z) < 3.4 && p.y < 3.4) : (Math.abs(p.z) < GOAL_HALF && p.y < GOAL_H);
   if (G.mode === "goal") {
     if (p.x > FIELD_X + 2) { p.x = FIELD_X + 2; v.x *= -0.25; }
     if (p.x < -FIELD_X - 2) { p.x = -FIELD_X - 2; v.x *= -0.25; }
@@ -2607,8 +3528,13 @@ function updateMatchNow() {
 
   let prompt = "";
   if (G.mode === "hub") {
-    const z = nearZone();
-    prompt = z ? `🏟️ ${z.name} — ${isTouch ? "quédate en el círculo…" : "pulsa F o entra en el círculo"}` : "🌍 WAS Park — elige una zona";
+    if (G.ninja) {
+      prompt = `🥷 Ninja ${G.ninja.i + 1}/${NINJA_POINTS.length} · ${Math.max(0, Math.ceil(G.ninja.t))}s — sigue el anillo`;
+    } else {
+      const z = nearZone();
+      const icon = !z ? "🌍" : z.kind === "locker" ? "👕" : z.kind === "ninja" ? "🥷" : z.kind === "wet" ? "💧" : z.kind === "training" ? "🎯" : "🏟️";
+      prompt = z ? `${icon} ${z.name} — ${isTouch ? "quédate en el círculo…" : "pulsa F o entra en el círculo"}` : "🌍 WAS Park — elige una zona";
+    }
   } else if (G.mode === "playing" && youP) {
     if (G.charging) prompt = "Release SPACE to shoot! 🎯";
     else if (userControl) prompt = "⚽ SPACE shoot · K pass";
@@ -2907,6 +3833,10 @@ function loop() {
   for (const n of npcs) n.mesh.grp.visible = (G.mode === "hub" || G.mode === "menu");
   if (G.mode === "menu") updateNPCs(dt);
   for (const o of planetOrnaments) o.rotation.y += dt * 1.5;
+  if (G.mode === "hub" || G.mode === "menu") {
+    for (const sp of stationPads) { const sc = 1 + Math.sin(t * 3) * 0.07; sp.scale.set(sc, sc, sc); }
+    if (G.ninja && ninjaRings[G.ninja.i]) ninjaRings[G.ninja.i].scale.setScalar(1.3 + Math.sin(t * 8) * 0.12);
+  }
   for (const cl of clouds) {
     cl.grp.position.x += cl.speed * dt;
     if (cl.grp.position.x > 115) cl.grp.position.x = -115;
@@ -2962,6 +3892,146 @@ function applyOpponent(idx) {
   fb.textContent = opp.short;
   fb.className = "final-badge opp " + opp.badge;
 }
+// ---------- Locker UI (skins shop + packs, WASPackOpener style) ----------
+const LOCKER_TYPES = [
+  { key: "jersey", title: "👕 Jerseys" },
+  { key: "ball", title: "⚽ Ball skins" },
+  { key: "boots", title: "👟 Boots" },
+  { key: "socks", title: "🧦 Socks" },
+  { key: "hair", title: "💇 Hair" },
+  { key: "hat", title: "🧢 Hats" },
+  { key: "glasses", title: "🕶️ Glasses" },
+];
+const PACK_DEFS = [
+  { id: "ruby", name: "RUBY PACK", cost: 300, maxTier: 1, color: "#e11d48", desc: "Common + Rare" },
+  { id: "gold", name: "GOLD PACK", cost: 600, maxTier: 2, color: "#f5b301", desc: "Hasta Epic" },
+  { id: "aurora", name: "AURORA PACK", cost: 1200, maxTier: 4, color: "#47ffdf", desc: "Hasta Icon" },
+];
+let packOpening = false;
+function setPackResult(txt) {
+  const el = $("packResult");
+  if (el) el.textContent = txt;
+}
+function renderPacks() {
+  const row = $("packRow");
+  if (!row) return;
+  row.innerHTML = PACK_DEFS.map((pk) => `<button class="pack-btn" style="--pack-color:${pk.color}" data-pack="${pk.id}"><b>${pk.name}</b><span>${pk.desc} · ${pk.cost} 🪙</span></button>`).join("");
+  row.querySelectorAll("[data-pack]").forEach((b) => b.addEventListener("click", () => openPack(b.dataset.pack)));
+}
+function renderLocker() {
+  updateProfileUI();
+  renderPacks();
+  const wrap = $("lockerSections");
+  if (!wrap) return;
+  wrap.innerHTML = LOCKER_TYPES.map((sec) => {
+    const cards = SKIN_CATALOG[sec.key].map((item) => {
+      const owned = hasItem(sec.key, item.id);
+      const equipped = profile.equipped[sec.key] === item.id;
+      const lockedLevel = item.level && playerLevel() < item.level;
+      const meta = equipped ? "Equipped ✓" : owned ? "Equip" : lockedLevel ? `LV ${item.level}` : item.packOnly ? "Pack only" : typeof item.cost === "number" && item.cost > 0 ? `${item.cost} 🪙` : "Free";
+      const preview = sec.key === "jersey"
+        ? `<img src="${jerseyCanvas(item).toDataURL()}" alt="">`
+        : sec.key === "ball"
+          ? `<img src="${ballCanvas(item).toDataURL()}" alt="">`
+          : `<span class="swatch" style="background:${item.color}"></span>`;
+      return `<button class="gear-item ${equipped ? "equipped" : ""} ${owned ? "" : "locked"}" data-type="${sec.key}" data-id="${item.id}">${preview}<span class="gear-name">${item.name}</span><span class="gear-meta tier-${item.tier || 0}">${SKIN_TIER_NAMES[item.tier || 0]} · ${meta}</span></button>`;
+    }).join("");
+    return `<h3 class="locker-section-title">${sec.title}</h3><div class="locker-grid">${cards}</div>`;
+  }).join("");
+  wrap.querySelectorAll(".gear-item").forEach((btn) => btn.addEventListener("click", () => clickGear(btn.dataset.type, btn.dataset.id)));
+}
+function clickGear(type, id) {
+  Snd.init();
+  const item = catalogItem(type, id);
+  if (hasItem(type, id)) {
+    profile.equipped[type] = id;
+    applyCosmetics();
+    setPackResult(`👕 ${item.name} equipado`);
+    Snd.horn();
+    return;
+  }
+  if (item.level && playerLevel() < item.level) {
+    setPackResult(`🔒 ${item.name} se desbloquea en el nivel ${item.level} (ahora LV ${playerLevel()})`);
+    return;
+  }
+  if (item.packOnly || typeof item.cost !== "number") {
+    setPackResult(`🎁 ${item.name} solo sale en packs — prueba el AURORA PACK`);
+    return;
+  }
+  if ((profile.coins || 0) < item.cost) {
+    setPackResult(`🪙 Te faltan monedas para ${item.name} (${item.cost} 🪙). Marca goles, entrena y completa el Ninja Course.`);
+    return;
+  }
+  profile.coins -= item.cost;
+  grantItem(type, id);
+  profile.equipped[type] = id;
+  applyCosmetics();
+  setPackResult(`✅ ${item.name} comprado y equipado`);
+  Snd.horn();
+}
+function openPack(packId) {
+  if (packOpening) return;
+  const pack = PACK_DEFS.find((pk) => pk.id === packId);
+  if (!pack) return;
+  Snd.init();
+  if ((profile.coins || 0) < pack.cost) {
+    setPackResult(`🪙 Necesitas ${pack.cost} 🪙 para el ${pack.name}. Gana monedas jugando.`);
+    return;
+  }
+  profile.coins -= pack.cost;
+  saveProfile();
+  updateProfileUI();
+  packOpening = true;
+  setPackResult(`🎁 Abriendo ${pack.name}…`);
+  Snd.horn();
+  setTimeout(() => {
+    packOpening = false;
+    const pool = [];
+    for (const type of Object.keys(SKIN_CATALOG)) {
+      for (const item of SKIN_CATALOG[type]) {
+        if ((item.tier || 0) <= pack.maxTier) pool.push({ type, item });
+      }
+    }
+    const fresh = pool.filter((e) => !hasItem(e.type, e.item.id));
+    const bag = fresh.length ? fresh : pool;
+    const weight = (e) => (e.item.packOnly ? 0.02 : [1, 0.55, 0.28, 0.12, 0.05][e.item.tier || 0]);
+    let roll = Math.random() * bag.reduce((a, e) => a + weight(e), 0);
+    let pick = bag[bag.length - 1];
+    for (const e of bag) { roll -= weight(e); if (roll <= 0) { pick = e; break; } }
+    const isNew = grantItem(pick.type, pick.item.id);
+    let extra = "";
+    if (!isNew) {
+      const refund = pack.id === "ruby" ? 100 : pack.id === "gold" ? 200 : 400;
+      profile.coins += refund;
+      saveProfile();
+      extra = ` Duplicada: +${refund} 🪙`;
+    }
+    applyCosmetics();
+    const typeName = { jersey: "Jersey", ball: "Balón", boots: "Botas", socks: "Calcetines", hair: "Pelo", hat: "Gorra", glasses: "Gafas" }[pick.type] || pick.type;
+    setPackResult(`${isNew ? "🎉 ¡Nuevo!" : "🎁"} ${typeName} · ${pick.item.name} (${SKIN_TIER_NAMES[pick.item.tier || 0]})${extra}. Pulsa el objeto en el Locker para equiparlo.`);
+    Snd.cheer();
+    updateProfileUI();
+  }, 650);
+}
+function openLocker() {
+  Snd.init();
+  G.lockerOpen = true;
+  renderLocker();
+  $("lockerMenu").classList.remove("hidden");
+  const c = $("lockerClose");
+  if (c) c.blur();
+}
+function closeLocker() {
+  const m = $("lockerMenu");
+  if (m) m.classList.add("hidden");
+  G.lockerOpen = false;
+  G.stationCooldown = Math.max(G.stationCooldown || 0, 1.5);
+  updateProfileUI();
+}
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Escape" && G.lockerOpen) { e.stopPropagation(); e.preventDefault(); closeLocker(); }
+}, true);
+
 setupRow("modeRow", (v) => { G.playMode = v; });
 setupRow("durationRow", (v) => { G.duration = v; });
 setupRow("perfRow", (v) => {
@@ -2986,10 +4056,14 @@ setupRow("opponentRow", (v) => { applyOpponent(v); });
 $("startBtn").addEventListener("click", (e) => { startMatch(); e.currentTarget.blur(); });
 $("exploreBtn").addEventListener("click", (e) => { enterHub(); e.currentTarget.blur(); });
 $("hubBtn").addEventListener("click", () => enterHub());
-$("againBtn").addEventListener("click", (e) => { startMatch(); e.currentTarget.blur(); });
+$("lockerBtn").addEventListener("click", (e) => { openLocker(); e.currentTarget.blur(); });
+$("lockerPauseBtn").addEventListener("click", () => openLocker());
+$("lockerEndBtn").addEventListener("click", () => openLocker());
+$("lockerClose").addEventListener("click", () => closeLocker());
+$("againBtn").addEventListener("click", (e) => { if (G.restartFn) G.restartFn(); else startMatch(); e.currentTarget.blur(); });
 $("menuBtn").addEventListener("click", () => quitToMenu());
 $("resumeBtn").addEventListener("click", () => togglePause());
-$("restartBtn").addEventListener("click", () => startMatch());
+$("restartBtn").addEventListener("click", () => { if (G.restartFn) G.restartFn(); else startMatch(); });
 $("quitBtn").addEventListener("click", () => quitToMenu());
 $("pauseBtn").addEventListener("click", () => togglePause());
 function tryFullscreen() {
@@ -3054,6 +4128,7 @@ ball.pos.set(0, BALL_R, 0);
 ball.vel.set(0, 0, 0);
 updateCamButtons();
 applyOpponent(0);
+applyCosmetics();
 drawScoreScreen();
 applyPerfLevel(G.perfLevel);
 renderer.setAnimationLoop(loop);
