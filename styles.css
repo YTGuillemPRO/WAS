@@ -134,7 +134,7 @@ h1 span {
 .reset-button span { font-size: 18px; line-height: 1; }
 .reset-button:hover { background: #173142; border-color: var(--cyan); transform: translateY(-2px); }
 
-.vr-button, .xr-button {
+.vr-button, .xr-button, .fullscreen-button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -155,6 +155,13 @@ h1 span {
 .xr-button { color: #0a1b20; background: var(--cyan); border: 1px solid var(--cyan); }
 .xr-button:hover { background: #b5f4ff; transform: translateY(-2px); }
 .xr-button[hidden] { display: none; }
+.fullscreen-button {
+  color: var(--ink);
+  background: rgba(13, 28, 41, .7);
+  border: 1px solid var(--line);
+}
+.fullscreen-button:hover, .fullscreen-button[aria-pressed="true"] { color: #0a1b20; background: var(--cyan); border-color: var(--cyan); transform: translateY(-2px); }
+.fullscreen-button span { font-size: 17px; line-height: 1; }
 
 .game-card {
   padding: 12px;
@@ -407,6 +414,55 @@ kbd {
   text-align: center;
 }
 
+/* Native fullscreen and the embedded-preview fallback share the same layout. */
+html:fullscreen { background: var(--paper); }
+body.fullscreen-active { overflow: hidden; }
+body.fullscreen-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100%;
+  height: 100vh;
+  background: var(--paper);
+}
+body.fullscreen-active .app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 12px;
+}
+body.fullscreen-active .topbar {
+  align-items: center;
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+}
+body.fullscreen-active .intro .eyebrow,
+body.fullscreen-active .intro .subtitle { display: none; }
+body.fullscreen-active h1 {
+  font-size: clamp(1.35rem, 4vw, 2.2rem);
+  line-height: 1;
+}
+body.fullscreen-active h1 br { display: none; }
+body.fullscreen-active h1 span { margin-left: .22em; }
+body.fullscreen-active .game-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+body.fullscreen-active .game-frame {
+  flex: 1 1 auto;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+body.fullscreen-active .game-footer { flex: 0 0 auto; padding-top: 10px; }
+body.fullscreen-active .touch-controls { flex: 0 0 auto; margin-top: 12px; }
+body.fullscreen-active .footnote { display: none; }
+
 @media (pointer: coarse), (max-width: 700px) {
   .touch-controls { display: flex; }
   .instructions { display: none; }
@@ -423,7 +479,7 @@ kbd {
   h1 { font-size: clamp(2.25rem, 12vw, 3.6rem); }
   .subtitle { max-width: 230px; font-size: 13px; }
   .reset-button { padding: 9px 11px; font-size: 12px; }
-  .vr-button, .xr-button { padding: 8px 10px; font-size: 11px; }
+  .vr-button, .xr-button, .fullscreen-button { padding: 8px 10px; font-size: 11px; }
   body.vr-active .vr-help { bottom: 50px; font-size: 9px; }
   .game-card { padding: 8px; border-radius: 19px; }
   .game-frame { aspect-ratio: 4 / 3; border-radius: 12px; }

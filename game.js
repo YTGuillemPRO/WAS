@@ -7,6 +7,7 @@ const scoreDisplay = document.getElementById("scoreDisplay");
 const qualitySelect = document.getElementById("qualitySelect");
 const viewButton = document.getElementById("viewButton");
 const xrButton = document.getElementById("xrButton");
+const fullscreenButton = document.getElementById("fullscreenButton");
 
 const FIELD_X = 10;
 const FIELD_Z = 7;
@@ -718,6 +719,84 @@ function homeStatus() {
   return vrMode ? "A punt per jugar en VR" : "A punt per jugar en 3D";
 }
 
+function isFullscreenActive() {
+  const nativeFullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+  const fallback = Boolean(
+    document.body &&
+    document.body.classList &&
+    document.body.classList.contains &&
+    document.body.classList.contains("fullscreen-fallback")
+  );
+  return Boolean(nativeFullscreen || fallback);
+}
+
+function updateFullscreenUI() {
+  const active = isFullscreenActive();
+  if (document.body && document.body.classList && document.body.classList.toggle) {
+    document.body.classList.toggle("fullscreen-active", active);
+  }
+  if (fullscreenButton) {
+    fullscreenButton.textContent = active ? "⛶ Sortir" : "⛶ Pantalla completa";
+    if (fullscreenButton.setAttribute) fullscreenButton.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function enableFullscreenFallback() {
+  if (document.body && document.body.classList && document.body.classList.add) {
+    document.body.classList.add("fullscreen-fallback");
+  }
+  updateFullscreenUI();
+  setStatus("Pantalla completa · mode compatibilitat", 1.4);
+  resize();
+}
+
+async function toggleFullscreen() {
+  const nativeFullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+  const fallbackActive = Boolean(
+    document.body &&
+    document.body.classList &&
+    document.body.classList.contains &&
+    document.body.classList.contains("fullscreen-fallback")
+  );
+
+  if (nativeFullscreen) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+    } catch (error) {
+      console.error(error);
+    }
+    updateFullscreenUI();
+    resize();
+    return;
+  }
+
+  if (fallbackActive) {
+    if (document.body.classList.remove) document.body.classList.remove("fullscreen-fallback");
+    updateFullscreenUI();
+    resize();
+    return;
+  }
+
+  const root = document.documentElement;
+  try {
+    if (root && root.requestFullscreen) {
+      await root.requestFullscreen({ navigationUI: "hide" });
+    } else if (root && root.webkitRequestFullscreen) {
+      await root.webkitRequestFullscreen();
+    } else {
+      enableFullscreenFallback();
+      return;
+    }
+    updateFullscreenUI();
+    resize();
+  } catch (error) {
+    // Iframes and embedded previews can reject the Fullscreen API.
+    console.error(error);
+    enableFullscreenFallback();
+  }
+}
+
 function isImmersive() {
   return vrMode || Boolean(renderer.xr && renderer.xr.isPresenting);
 }
@@ -873,6 +952,7 @@ function reset() {
   resetBall();
   cameraTarget.set(0, 0.7, 0);
   updateVrUI();
+  updateFullscreenUI();
   setStatus(homeStatus(), 0);
 }
 
@@ -1002,10 +1082,16 @@ function kick() {
       direction = { x: view.x, z: view.z };
     }
   }
-  const kickSpeed = 8.4;
-  ball.velocity.set(direction.x * kickSpeed, 5.0, direction.z * kickSpeed);
-  // Topspin makes the ball roll realistically; a little sidespin adds curve.
-  ball.angularVelocity.set(direction.z * 17, 2.4, -direction.x * 17);
+  const runSpeed = Math.hypot(character.velocity.x, character.velocity.z);
+  const kickSpeed = 8.4 * (1 + Math.min(runSpeed / 28, 0.18));
+  const lift = 5.0 + Math.min(runSpeed * 0.06, 0.35);
+  ball.velocity.set(direction.x * kickSpeed, lift, direction.z * kickSpeed);
+  // Running kicks carry a little of the player's momentum into the ball.
+  ball.angularVelocity.set(
+    direction.z * 17 + character.velocity.z * 0.35,
+    2.4,
+    -direction.x * 17 - character.velocity.x * 0.35
+  );
   ball.position.x = character.position.x + direction.x * 1.05;
   ball.position.z = character.position.z + direction.z * 1.05;
   ball.position.y = Math.max(ball.position.y, BALL_R + 0.12);
@@ -1364,6 +1450,23 @@ function collideWithCharacter(body) {
   const normalSpeed = relativeX * nx + relativeZ * nz;
   if (normalSpeed >= 0) return;
 
+  const bodySpeed = Math.hypot(body.velocity.x, body.velocity.z);
+  if (ball.onGround && bodySpeed > 0.35 && normalSpeed > -2.4) {
+    // A moving player nudges a grounded ball instead of treating it like a wall.
+    // This creates controllable dribbles while preserving hard collision impulses.
+    const pushSpeed = Math.min(2.0, bodySpeed * 0.55 + -normalSpeed * 0.18);
+    const targetX = body.velocity.x + nx * pushSpeed;
+    const targetZ = body.velocity.z + nz * pushSpeed;
+    const blend = 0.32;
+    const nextX = ball.velocity.x + (targetX - ball.velocity.x) * blend;
+    const nextZ = ball.velocity.z + (targetZ - ball.velocity.z) * blend;
+    ball.velocity.x = nextX;
+    ball.velocity.z = nextZ;
+    ball.angularVelocity.x += (nextZ / BALL_R - ball.angularVelocity.x) * blend;
+    ball.angularVelocity.z += (-nextX / BALL_R - ball.angularVelocity.z) * blend;
+    return;
+  }
+
   // Impulse against a moving, effectively infinite-mass character.
   const restitution = 0.58;
   const normalDelta = -(1 + restitution) * normalSpeed;
@@ -1400,10 +1503,11 @@ function applyGroundContact(dt) {
     ball.angularVelocity.z -= 2.5 * tx * frictionDelta;
   }
 
-  // A small rolling resistance represents grass and surface deformation.
+  // Rolling resistance grows with speed, like grass deformation at speed.
   const horizontalSpeed = Math.hypot(ball.velocity.x, ball.velocity.z);
   if (horizontalSpeed > 0.0001) {
-    const nextSpeed = Math.max(0, horizontalSpeed - 0.10 * dt);
+    const rollingResistance = 0.08 + Math.min(horizontalSpeed * 0.012, 0.12);
+    const nextSpeed = Math.max(0, horizontalSpeed - rollingResistance * dt);
     const scale = nextSpeed / horizontalSpeed;
     ball.velocity.x *= scale;
     ball.velocity.z *= scale;
@@ -1582,6 +1686,7 @@ window.addEventListener("keydown", (event) => {
   if (movementKeys.has(event.code) && !(event.code === "Space" && (isButton || isSelect))) event.preventDefault();
   keys.add(event.code);
   if (event.code === "Space" && !event.repeat && !isButton && !isSelect) kick();
+  if (event.code === "KeyF" && !event.repeat && !isSelect) toggleFullscreen();
   if (event.code === "KeyR" && !event.repeat && !isSelect) reset();
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
@@ -1622,6 +1727,17 @@ document.getElementById("touchKickButton").addEventListener("click", kick);
 document.getElementById("resetButton").addEventListener("click", reset);
 if (viewButton) viewButton.addEventListener("click", () => setViewMode(!vrMode));
 if (xrButton) xrButton.addEventListener("click", toggleXR);
+if (fullscreenButton) fullscreenButton.addEventListener("click", toggleFullscreen);
+if (document.addEventListener) {
+  document.addEventListener("fullscreenchange", () => {
+    updateFullscreenUI();
+    resize();
+  });
+  document.addEventListener("webkitfullscreenchange", () => {
+    updateFullscreenUI();
+    resize();
+  });
+}
 setupXRSupport();
 
 let lookPointer = null;
