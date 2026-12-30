@@ -3,17 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Un experiment 3D molt senzill: un personatge, una pilota i ganes de jugar.">
-  <title>Un personatge i una pilota 3D</title>
+  <meta name="theme-color" content="#071422">
+  <meta name="description" content="Neon Football: dos personatges 3D animats, una pilota amb física avançada i dues porteries.">
+  <title>Neon Football · 3D</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="app">
     <header class="topbar">
       <div class="intro">
-        <p class="eyebrow">PETIT EXPERIMENT · 3D</p>
-        <h1>Un personatge.<br><span>Una pilota.</span></h1>
-        <p class="subtitle">Mou-te, ataca la pilota i diverteix-te en 3D.</p>
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> NEON FOOTBALL · 3D</p>
+        <h1>EL TEU CAMP.<br><span>EL TEU ESTIL.</span></h1>
+        <p class="subtitle">Dos jugadors, una pilota i dues porteries. Entra al partit.</p>
       </div>
       <div class="top-actions">
         <label class="quality-control" for="qualitySelect">
@@ -31,18 +32,30 @@
       </div>
     </header>
 
-    <section class="game-card" aria-label="Joc 3D de prova">
+    <section class="game-card" aria-label="Joc 3D de futbol">
       <div class="game-frame" id="gameFrame">
-        <canvas id="gameCanvas" tabindex="0" aria-label="Camp 3D. Mou el personatge amb les fletxes o WASD i pateja la pilota amb l'espai.">
+        <canvas id="gameCanvas" tabindex="0" aria-label="Camp 3D de futbol. Mou el teu personatge amb les fletxes o WASD i pateja la pilota amb l'espai.">
           El teu navegador no pot mostrar el joc 3D.
         </canvas>
-        <div class="game-badge"><span class="live-dot" aria-hidden="true"></span><span id="gameStatus" aria-live="polite">A punt per jugar en 3D</span><span class="score-display" id="scoreDisplay">Goles: 0</span></div>
+        <div class="hud">
+          <div class="game-badge">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span id="gameStatus" aria-live="polite">A punt per jugar en 3D</span>
+            <span class="score-display" id="scoreDisplay">Gols: 0</span>
+          </div>
+          <div class="team-legend" aria-label="Equip de jugadors">
+            <span><i class="team-dot player-dot" aria-hidden="true"></i>TU · 7</span>
+            <span><i class="team-dot teammate-dot" aria-hidden="true"></i>NICO · 10</span>
+          </div>
+        </div>
+        <div class="canvas-hint" aria-hidden="true">WASD <span>+</span> ESPAI</div>
       </div>
       <div class="game-footer">
         <div class="instructions">
           <span class="instruction-title">Com jugar</span>
           <span><kbd>WASD</kbd> o <kbd>← ↑ ↓ →</kbd> per moure't</span>
           <span><kbd>Espai</kbd> per patejar</span>
+          <span><kbd>R</kbd> per reiniciar</span>
         </div>
         <button class="kick-button" id="kickButton" type="button">Pateja la pilota <span aria-hidden="true">→</span></button>
       </div>
@@ -58,7 +71,7 @@
       <button class="touch-kick" id="touchKickButton" type="button">Pateja</button>
     </div>
 
-    <p class="footnote">Un personatge, una pilota i dues porteries. Física avançada i qualitat adaptativa.</p>
+    <p class="footnote">Física avançada · dos personatges animats · qualitat adaptativa.</p>
   </main>
   <script type="module" src="game.js"></script>
 </body>

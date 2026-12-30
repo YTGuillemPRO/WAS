@@ -1,16 +1,20 @@
-# Un personatge i una pilota 3D
+# Neon Football 3D
 
-Una demo web 3D mínima: un personatge que es mou, una pilota amb física avançada i dues porteries amb xarxa, pals i detecció de gol. La pilota inclou passos fixos, gravetat, arrastre d'aire, fricció, rodadura, Giro i efecte Magnus.
+Una demo web 3D amb dos personatges animats: tu amb l'equip **7** i el company **Nico · 10**, que es mou i pateja la pilota automàticament. Hi ha dues porteries amb xarxa, pals, travesos i detecció de gol, a més d'una celebració amb confeti.
+
+La pilota inclou passos fixos, gravetat, arrastre d'aire, fricció, rodadura, gir i efecte Magnus. Els personatges tenen animacions de carrera, repòs i patada, colors d'equip, dorsal i indicador sobre el cap.
 
 ## Com jugar
 
-- **WASD** o les **fletxes**: mou el personatge.
+- **WASD** o les **fletxes**: mou el teu personatge.
 - **Espai**, el botó **Pateja la pilota** o un clic al camp: pateja la pilota quan ets a prop.
 - **R**: reinicia.
 - En mòbil, utilitza els controls tàctils.
 
-Three.js està inclòs localment a `vendor/`, així que la demo no depèn d’un CDN. Per carregar els mòduls ES correctament, sirveix la carpeta amb `python3 -m http.server 3000` i obre `http://localhost:3000`.
+Nico juga com a company: busca la pilota quan tu no tens el control i envia-la cap a la porteria contraria.
+
+Three.js està inclòs localment a `vendor/`, així que la demo no depèn d'un CDN. Per carregar els mòduls ES correctament, serveix la carpeta amb `python3 -m http.server 3000` i obre `http://localhost:3000`.
 
 ## Rendiment en PCs lentas
 
-La qualitat s’adapta automàticament si detecta fotogramas lents. El selector **Qualitat** també permet triar **Fluid**, **Equilibrada** o **Alta**. El mode Fluid redueix la resolució, desactiva les ombres i utilitza geometría i materials més lleugers.
+La qualitat s'adapta automàticament si detecta fotogramas lents. El selector **Qualitat** també permet triar **Fluid**, **Equilibrada** o **Alta**. El mode Fluid redueix la resolució, desactiva les ombres i oculta els detalls decoratius de l'estadi per mantenir una experiència fluida.
