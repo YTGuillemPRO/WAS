@@ -57,6 +57,7 @@
       </div>
     </div>
 
+    <div id="fpsMeter">60 FPS</div>
     <div class="controls-hint" id="controlsHint">
       <span><b>WASD</b> Move</span>
       <span><b>Drag / ← →</b> Look</span>
@@ -133,6 +134,15 @@
       </div>
 
       <div class="menu-group">
+        <h3>Performance</h3>
+        <div class="option-row" id="perfRow">
+          <button class="opt selected" data-value="auto">⚡ Auto</button>
+          <button class="opt" data-value="high">High</button>
+          <button class="opt" data-value="low">Smooth (PCs lentas)</button>
+        </div>
+      </div>
+
+      <div class="menu-group">
         <h3>Opponent</h3>
         <div class="option-row" id="opponentRow">
           <button class="opt selected" data-value="0">Detroit Reds</button>
@@ -143,6 +153,7 @@
 
       <button id="startBtn" class="btn-play">▶ Enter WAS Park</button>
       <button id="vrBtn" class="btn-secondary hidden">🥽 Enter VR headset</button>
+      <button id="exploreBtn" class="btn-secondary">🌍 Explore WAS Park (open world)</button>
 
       <div class="menu-controls">
         <div><kbd>W A S D</kbd> Move (view-relative)</div>
@@ -163,6 +174,7 @@
       <h2>Paused</h2>
       <button id="resumeBtn" class="btn-play">▶ Resume</button>
       <button id="restartBtn" class="btn-secondary">Restart match</button>
+      <button id="hubBtn" class="btn-secondary">🌍 WAS Park hub</button>
       <button id="quitBtn" class="btn-secondary">Quit to menu</button>
     </div>
   </div>
