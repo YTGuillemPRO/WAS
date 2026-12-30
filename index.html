@@ -3,29 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Un experiment molt senzill: un personatge, una pilota i ganes de jugar.">
-  <title>Un personatge i una pilota</title>
+  <meta name="description" content="Un experiment 3D molt senzill: un personatge, una pilota i ganes de jugar.">
+  <title>Un personatge i una pilota 3D</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="app">
     <header class="topbar">
       <div class="intro">
-        <p class="eyebrow">PETIT EXPERIMENT · 01</p>
+        <p class="eyebrow">PETIT EXPERIMENT · 3D</p>
         <h1>Un personatge.<br><span>Una pilota.</span></h1>
-        <p class="subtitle">Mou-te, ataca la pilota i diverteix-te.</p>
+        <p class="subtitle">Mou-te, ataca la pilota i diverteix-te en 3D.</p>
       </div>
       <button class="reset-button" id="resetButton" type="button">
         <span aria-hidden="true">↺</span> Reinicia
       </button>
     </header>
 
-    <section class="game-card" aria-label="Joc de prova">
+    <section class="game-card" aria-label="Joc 3D de prova">
       <div class="game-frame" id="gameFrame">
-        <canvas id="gameCanvas" tabindex="0" aria-label="Camp de joc. Mou el personatge amb les fletxes o WASD i pateja la pilota amb l'espai.">
-          El teu navegador no pot mostrar el joc.
+        <canvas id="gameCanvas" tabindex="0" aria-label="Camp 3D. Mou el personatge amb les fletxes o WASD i pateja la pilota amb l'espai.">
+          El teu navegador no pot mostrar el joc 3D.
         </canvas>
-        <div class="game-badge"><span class="live-dot" aria-hidden="true"></span><span id="gameStatus" aria-live="polite">A punt per jugar</span></div>
+        <div class="game-badge"><span class="live-dot" aria-hidden="true"></span><span id="gameStatus" aria-live="polite">A punt per jugar en 3D</span></div>
       </div>
       <div class="game-footer">
         <div class="instructions">
@@ -47,8 +47,8 @@
       <button class="touch-kick" id="touchKickButton" type="button">Pateja</button>
     </div>
 
-    <p class="footnote">Un sol personatge, una sola pilota. Res més.</p>
+    <p class="footnote">Un sol personatge, una sola pilota. Ara en 3D.</p>
   </main>
-  <script src="game.js"></script>
+  <script type="module" src="game.js"></script>
 </body>
 </html>
