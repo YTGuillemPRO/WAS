@@ -15,9 +15,20 @@
         <h1>Un personatge.<br><span>Una pilota.</span></h1>
         <p class="subtitle">Mou-te, ataca la pilota i diverteix-te en 3D.</p>
       </div>
-      <button class="reset-button" id="resetButton" type="button">
-        <span aria-hidden="true">↺</span> Reinicia
-      </button>
+      <div class="top-actions">
+        <label class="quality-control" for="qualitySelect">
+          <span>Qualitat</span>
+          <select id="qualitySelect" aria-label="Qualitat gràfica">
+            <option value="auto">Auto</option>
+            <option value="low">Fluid</option>
+            <option value="balanced">Equilibrada</option>
+            <option value="high">Alta</option>
+          </select>
+        </label>
+        <button class="reset-button" id="resetButton" type="button">
+          <span aria-hidden="true">↺</span> Reinicia
+        </button>
+      </div>
     </header>
 
     <section class="game-card" aria-label="Joc 3D de prova">
@@ -47,7 +58,7 @@
       <button class="touch-kick" id="touchKickButton" type="button">Pateja</button>
     </div>
 
-    <p class="footnote">Un sol personatge, una sola pilota. Ara en 3D.</p>
+    <p class="footnote">Un sol personatge, una sola pilota. Qualitat adaptativa en 3D.</p>
   </main>
   <script type="module" src="game.js"></script>
 </body>

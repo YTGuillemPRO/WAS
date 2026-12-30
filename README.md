@@ -10,3 +10,7 @@ Una demo web 3D mínima: un personatge que es mou i una pilota amb gravetat, reb
 - En mòbil, utilitza els controls tàctils.
 
 Three.js està inclòs localment a `vendor/`, així que la demo no depèn d’un CDN. Per carregar els mòduls ES correctament, sirveix la carpeta amb `python3 -m http.server 3000` i obre `http://localhost:3000`.
+
+## Rendiment en PCs lentas
+
+La qualitat s’adapta automàticament si detecta fotogramas lents. El selector **Qualitat** també permet triar **Fluid**, **Equilibrada** o **Alta**. El mode Fluid redueix la resolució, desactiva les ombres i utilitza geometría i materials més lleugers.

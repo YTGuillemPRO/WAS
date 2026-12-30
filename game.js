@@ -3,6 +3,7 @@ import * as THREE from "./vendor/three.module.min.js";
 const canvas = document.getElementById("gameCanvas");
 const frame = document.getElementById("gameFrame");
 const status = document.getElementById("gameStatus");
+const qualitySelect = document.getElementById("qualitySelect");
 
 const FIELD_X = 10;
 const FIELD_Z = 7;
@@ -12,17 +13,30 @@ const keys = new Set();
 const touchDirections = new Set();
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+// Start conservatively on devices that report limited hardware.
+const lowPowerHint = typeof navigator !== "undefined" && (
+  (navigator.hardwareConcurrency || 8) <= 4 ||
+  (navigator.deviceMemory || 8) <= 4
+);
+let qualityMode = "auto";
+let quality = lowPowerHint ? "low" : "balanced";
+let currentPixelRatio = 1;
+let qualitySampleTime = 0;
+let qualitySampleFrames = 0;
+let lowFpsStreak = 0;
+
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  // Antialiasing and high-DPI rendering are the most expensive options here.
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "default" });
 } catch (error) {
   status.textContent = "WebGL no està disponible";
   console.error(error);
   throw error;
 }
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = false;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
@@ -40,8 +54,8 @@ scene.add(hemisphere);
 
 const sun = new THREE.DirectionalLight(0xffffff, 3.1);
 sun.position.set(6, 12, 8);
-sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
+sun.castShadow = false;
+sun.shadow.mapSize.set(512, 512);
 sun.shadow.camera.left = -14;
 sun.shadow.camera.right = 14;
 sun.shadow.camera.top = 14;
@@ -53,72 +67,78 @@ sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun);
 scene.add(sun.target);
 
+// Lambert materials are substantially cheaper than PBR materials for this scene.
 function material(color, options = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.78, ...options });
+  const lambertOptions = { ...options };
+  delete lambertOptions.roughness;
+  return new THREE.MeshLambertMaterial({ color, ...lambertOptions });
 }
 
 function addMesh(parent, geometry, meshMaterial, x = 0, y = 0, z = 0) {
   const mesh = new THREE.Mesh(geometry, meshMaterial);
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false;
   parent.add(mesh);
   return mesh;
 }
 
 function createFieldTexture() {
   const textureCanvas = document.createElement("canvas");
-  textureCanvas.width = 1024;
-  textureCanvas.height = 720;
+  textureCanvas.width = 512;
+  textureCanvas.height = 360;
   const ctx = textureCanvas.getContext("2d");
+  const W = 1024;
+  const H = 720;
+  ctx.scale(textureCanvas.width / W, textureCanvas.height / H);
   ctx.fillStyle = "#65ad68";
-  ctx.fillRect(0, 0, textureCanvas.width, textureCanvas.height);
+  ctx.fillRect(0, 0, W, H);
 
-  const stripe = textureCanvas.width / 12;
+  const stripe = W / 12;
   ctx.fillStyle = "rgba(255,255,255,.10)";
-  for (let x = 0; x < textureCanvas.width; x += stripe * 2) {
-    ctx.fillRect(x, 0, stripe, textureCanvas.height);
+  for (let x = 0; x < W; x += stripe * 2) {
+    ctx.fillRect(x, 0, stripe, H);
   }
 
   ctx.strokeStyle = "rgba(255,255,255,.82)";
   ctx.lineWidth = 5;
-  ctx.strokeRect(28, 28, textureCanvas.width - 56, textureCanvas.height - 56);
+  ctx.strokeRect(28, 28, W - 56, H - 56);
   ctx.beginPath();
-  ctx.moveTo(textureCanvas.width / 2, 28);
-  ctx.lineTo(textureCanvas.width / 2, textureCanvas.height - 28);
+  ctx.moveTo(W / 2, 28);
+  ctx.lineTo(W / 2, H - 28);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(textureCanvas.width / 2, textureCanvas.height / 2, 92, 0, Math.PI * 2);
+  ctx.arc(W / 2, H / 2, 92, 0, Math.PI * 2);
   ctx.stroke();
   ctx.fillStyle = "rgba(255,255,255,.82)";
   ctx.beginPath();
-  ctx.arc(textureCanvas.width / 2, textureCanvas.height / 2, 7, 0, Math.PI * 2);
+  ctx.arc(W / 2, H / 2, 7, 0, Math.PI * 2);
   ctx.fill();
 
   [-1, 1].forEach((side) => {
-    const x = side < 0 ? 28 : textureCanvas.width - 218;
-    ctx.strokeRect(x, 190, 190, textureCanvas.height - 380);
-    ctx.strokeRect(x, 265, 105, textureCanvas.height - 530);
+    const x = side < 0 ? 28 : W - 218;
+    ctx.strokeRect(x, 190, 190, H - 380);
+    ctx.strokeRect(x, 265, 105, H - 530);
   });
 
   const texture = new THREE.CanvasTexture(textureCanvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  texture.anisotropy = 1;
   return texture;
 }
 
 const outerGround = new THREE.Mesh(
   new THREE.PlaneGeometry(80, 80),
-  material(0xc4ddc7, { roughness: 1 })
+  material(0xc4ddc7)
 );
 outerGround.rotation.x = -Math.PI / 2;
 outerGround.position.y = -0.09;
-outerGround.receiveShadow = true;
+outerGround.receiveShadow = false;
 scene.add(outerGround);
 
 const field = new THREE.Mesh(
   new THREE.PlaneGeometry(FIELD_X * 2 + 2, FIELD_Z * 2 + 2),
-  material(0xffffff, { map: createFieldTexture(), roughness: 1 })
+  material(0xffffff, { map: createFieldTexture() })
 );
 field.rotation.x = -Math.PI / 2;
 field.position.y = -0.03;
@@ -134,30 +154,30 @@ const shirtMaterial = material(0xef5b3f);
 const darkMaterial = material(0x173f35);
 const whiteMaterial = material(0xfffef9);
 const hairMaterial = material(0x3b2d28);
-const bootMaterial = material(0x173f35, { roughness: 0.45 });
+const bootMaterial = material(0x173f35);
 
-addMesh(characterGroup, new THREE.CylinderGeometry(0.36, 0.40, 0.34, 20), darkMaterial, 0, 0.80, 0);
-addMesh(characterGroup, new THREE.CylinderGeometry(0.34, 0.43, 0.78, 20), shirtMaterial, 0, 1.25, 0);
-addMesh(characterGroup, new THREE.CylinderGeometry(0.35, 0.39, 0.12, 20), whiteMaterial, 0, 1.35, 0);
+addMesh(characterGroup, new THREE.CylinderGeometry(0.36, 0.40, 0.34, 12), darkMaterial, 0, 0.80, 0);
+addMesh(characterGroup, new THREE.CylinderGeometry(0.34, 0.43, 0.78, 12), shirtMaterial, 0, 1.25, 0);
+addMesh(characterGroup, new THREE.CylinderGeometry(0.35, 0.39, 0.12, 12), whiteMaterial, 0, 1.35, 0);
 
-const hair = addMesh(characterGroup, new THREE.SphereGeometry(0.33, 20, 14), hairMaterial, 0, 1.96, -0.07);
+const hair = addMesh(characterGroup, new THREE.SphereGeometry(0.33, 14, 10), hairMaterial, 0, 1.96, -0.07);
 hair.scale.set(1, 1.04, 1);
-const head = addMesh(characterGroup, new THREE.SphereGeometry(0.30, 24, 18), skinMaterial, 0, 1.93, 0.07);
+const head = addMesh(characterGroup, new THREE.SphereGeometry(0.30, 18, 12), skinMaterial, 0, 1.93, 0.07);
 head.scale.set(1, 1.05, 1);
 
 [-1, 1].forEach((side) => {
-  addMesh(characterGroup, new THREE.SphereGeometry(0.075, 12, 10), skinMaterial, side * 0.29, 1.93, 0.06);
-  addMesh(characterGroup, new THREE.SphereGeometry(0.035, 10, 8), darkMaterial, side * 0.10, 1.97, 0.355);
+  addMesh(characterGroup, new THREE.SphereGeometry(0.075, 8, 6), skinMaterial, side * 0.29, 1.93, 0.06);
+  addMesh(characterGroup, new THREE.SphereGeometry(0.035, 6, 4), darkMaterial, side * 0.10, 1.97, 0.355);
 });
-addMesh(characterGroup, new THREE.SphereGeometry(0.055, 12, 10), skinMaterial, 0, 1.88, 0.37);
+addMesh(characterGroup, new THREE.SphereGeometry(0.055, 8, 6), skinMaterial, 0, 1.88, 0.37);
 
 function makeArm(side) {
   const pivot = new THREE.Group();
   pivot.position.set(side * 0.43, 1.48, 0);
   pivot.rotation.z = side * -0.13;
-  addMesh(pivot, new THREE.CylinderGeometry(0.11, 0.11, 0.28, 12), shirtMaterial, 0, -0.12, 0);
-  addMesh(pivot, new THREE.CylinderGeometry(0.075, 0.09, 0.58, 12), skinMaterial, 0, -0.48, 0);
-  addMesh(pivot, new THREE.SphereGeometry(0.10, 12, 10), skinMaterial, 0, -0.82, 0);
+  addMesh(pivot, new THREE.CylinderGeometry(0.11, 0.11, 0.28, 8), shirtMaterial, 0, -0.12, 0);
+  addMesh(pivot, new THREE.CylinderGeometry(0.075, 0.09, 0.58, 8), skinMaterial, 0, -0.48, 0);
+  addMesh(pivot, new THREE.SphereGeometry(0.10, 8, 6), skinMaterial, 0, -0.82, 0);
   characterGroup.add(pivot);
   return pivot;
 }
@@ -165,8 +185,8 @@ function makeArm(side) {
 function makeLeg(side) {
   const pivot = new THREE.Group();
   pivot.position.set(side * 0.18, 0.75, 0);
-  addMesh(pivot, new THREE.CylinderGeometry(0.10, 0.12, 0.60, 12), skinMaterial, 0, -0.30, 0);
-  addMesh(pivot, new THREE.CylinderGeometry(0.11, 0.12, 0.25, 12), whiteMaterial, 0, -0.52, 0);
+  addMesh(pivot, new THREE.CylinderGeometry(0.10, 0.12, 0.60, 8), skinMaterial, 0, -0.30, 0);
+  addMesh(pivot, new THREE.CylinderGeometry(0.11, 0.12, 0.25, 8), whiteMaterial, 0, -0.52, 0);
   addMesh(pivot, new THREE.BoxGeometry(0.22, 0.16, 0.38), bootMaterial, 0, -0.65, 0.12);
   characterGroup.add(pivot);
   return pivot;
@@ -179,11 +199,14 @@ const rightLeg = makeLeg(1);
 
 function createBallTexture() {
   const textureCanvas = document.createElement("canvas");
-  textureCanvas.width = 512;
-  textureCanvas.height = 256;
+  textureCanvas.width = 256;
+  textureCanvas.height = 128;
   const ctx = textureCanvas.getContext("2d");
+  const W = 512;
+  const H = 256;
+  ctx.scale(textureCanvas.width / W, textureCanvas.height / H);
   ctx.fillStyle = "#fffef9";
-  ctx.fillRect(0, 0, textureCanvas.width, textureCanvas.height);
+  ctx.fillRect(0, 0, W, H);
 
   function pentagon(x, y, radius) {
     ctx.beginPath();
@@ -206,16 +229,16 @@ function createBallTexture() {
   }
   const texture = new THREE.CanvasTexture(textureCanvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  texture.anisotropy = 1;
   return texture;
 }
 
 const ballMesh = new THREE.Mesh(
-  new THREE.SphereGeometry(BALL_R, 32, 24),
-  material(0xffffff, { map: createBallTexture(), roughness: 0.52 })
+  new THREE.SphereGeometry(BALL_R, 20, 14),
+  material(0xffffff, { map: createBallTexture() })
 );
 ballMesh.castShadow = true;
-ballMesh.receiveShadow = true;
+ballMesh.receiveShadow = false;
 scene.add(ballMesh);
 
 const character = {
@@ -231,6 +254,8 @@ const ball = {
 };
 const rollAxis = new THREE.Vector3();
 const cameraTarget = new THREE.Vector3(0, 0.7, 0);
+const desiredCameraTarget = new THREE.Vector3();
+const inputDirection = { x: 0, z: 0 };
 let statusTime = 0;
 let previousTime = 0;
 
@@ -256,11 +281,65 @@ function resize() {
   const rect = frame.getBoundingClientRect();
   const width = Math.max(1, rect.width);
   const height = Math.max(1, rect.height);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(currentPixelRatio);
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
   camera.fov = camera.aspect < 1 ? 55 : 45;
   camera.updateProjectionMatrix();
+}
+
+function applyQuality(level) {
+  quality = level;
+  const dpr = window.devicePixelRatio || 1;
+  currentPixelRatio = level === "low"
+    ? Math.min(dpr, 0.75)
+    : level === "balanced"
+      ? Math.min(dpr, 1.25)
+      : Math.min(dpr, 1.75);
+
+  const shadows = level !== "low";
+  renderer.shadowMap.enabled = shadows;
+  sun.castShadow = shadows;
+  if (shadows) {
+    const shadowSize = level === "high" ? 1024 : 512;
+    if (sun.shadow.mapSize.x !== shadowSize) {
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
+      if (sun.shadow.map) {
+        sun.shadow.map.dispose();
+        sun.shadow.map = null;
+      }
+    }
+    renderer.shadowMap.type = level === "high" ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    renderer.shadowMap.needsUpdate = true;
+  }
+
+  // Shadow toggles can require a one-time shader refresh.
+  scene.traverse((object) => {
+    if (!object.isMesh) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach((item) => { if (item) item.needsUpdate = true; });
+  });
+  resize();
+}
+
+function monitorPerformance(rawDt) {
+  if (qualityMode !== "auto" || rawDt <= 0 || rawDt > 1) return;
+  qualitySampleTime += rawDt;
+  qualitySampleFrames += 1;
+  if (qualitySampleTime < 2) return;
+
+  const fps = qualitySampleFrames / qualitySampleTime;
+  qualitySampleTime = 0;
+  qualitySampleFrames = 0;
+  if (fps < 42 && quality !== "low") {
+    lowFpsStreak += 1;
+    if (lowFpsStreak >= 2) {
+      applyQuality(quality === "high" ? "balanced" : "low");
+      lowFpsStreak = 0;
+    }
+  } else {
+    lowFpsStreak = 0;
+  }
 }
 
 function directionFromInput() {
@@ -271,8 +350,14 @@ function directionFromInput() {
   if (keys.has("ArrowUp") || keys.has("KeyW") || touchDirections.has("up")) z -= 1;
   if (keys.has("ArrowDown") || keys.has("KeyS") || touchDirections.has("down")) z += 1;
   const length = Math.hypot(x, z);
-  if (!length) return { x: 0, z: 0 };
-  return { x: x / length, z: z / length };
+  if (!length) {
+    inputDirection.x = 0;
+    inputDirection.z = 0;
+    return inputDirection;
+  }
+  inputDirection.x = x / length;
+  inputDirection.z = z / length;
+  return inputDirection;
 }
 
 function kick() {
@@ -391,7 +476,8 @@ function update(dt) {
     ballMesh.rotateOnWorldAxis(rollAxis, (ballSpeed * dt) / BALL_R);
   }
 
-  cameraTarget.lerp(new THREE.Vector3(character.position.x * 0.10, 0.7, character.position.z * 0.10), 1 - Math.exp(-3 * dt));
+  desiredCameraTarget.set(character.position.x * 0.10, 0.7, character.position.z * 0.10);
+  cameraTarget.lerp(desiredCameraTarget, 1 - Math.exp(-3 * dt));
   camera.lookAt(cameraTarget);
 
   if (statusTime > 0) {
@@ -401,9 +487,11 @@ function update(dt) {
 }
 
 function loop(time) {
-  const dt = previousTime ? Math.min((time - previousTime) / 1000, 0.033) : 0;
+  const rawDt = previousTime ? (time - previousTime) / 1000 : 0;
+  const dt = Math.min(rawDt, 0.05);
   previousTime = time;
   update(dt);
+  monitorPerformance(rawDt);
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
@@ -411,10 +499,11 @@ function loop(time) {
 const movementKeys = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space"]);
 window.addEventListener("keydown", (event) => {
   const isButton = event.target && event.target.tagName === "BUTTON";
-  if (movementKeys.has(event.code) && !(event.code === "Space" && isButton)) event.preventDefault();
+  const isSelect = event.target && event.target.tagName === "SELECT";
+  if (movementKeys.has(event.code) && !(event.code === "Space" && (isButton || isSelect))) event.preventDefault();
   keys.add(event.code);
-  if (event.code === "Space" && !event.repeat && !isButton) kick();
-  if (event.code === "KeyR" && !event.repeat) reset();
+  if (event.code === "Space" && !event.repeat && !isButton && !isSelect) kick();
+  if (event.code === "KeyR" && !event.repeat && !isSelect) reset();
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
 window.addEventListener("blur", () => keys.clear());
@@ -437,6 +526,18 @@ document.querySelectorAll("[data-direction]").forEach((button) => {
   button.addEventListener("lostpointercapture", end);
 });
 
+if (qualitySelect) {
+  qualitySelect.addEventListener("change", () => {
+    qualityMode = qualitySelect.value;
+    qualitySampleTime = 0;
+    qualitySampleFrames = 0;
+    lowFpsStreak = 0;
+    applyQuality(qualityMode === "auto" ? (lowPowerHint ? "low" : "balanced") : qualityMode);
+    const selected = qualitySelect.options[qualitySelect.selectedIndex];
+    setStatus(`Qualitat: ${selected ? selected.text : qualityMode}`, 1.2);
+  });
+}
+
 document.getElementById("kickButton").addEventListener("click", kick);
 document.getElementById("touchKickButton").addEventListener("click", kick);
 document.getElementById("resetButton").addEventListener("click", reset);
@@ -447,6 +548,6 @@ canvas.addEventListener("click", () => {
 
 if ("ResizeObserver" in window) new ResizeObserver(resize).observe(frame);
 window.addEventListener("resize", resize);
-resize();
+applyQuality(quality);
 reset();
 requestAnimationFrame(loop);
