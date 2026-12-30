@@ -135,6 +135,12 @@ body.touch #ballArrow { bottom: calc(244px + env(safe-area-inset-bottom, 0px)); 
   padding: 7px 16px; font-size: .74rem; color: var(--muted); pointer-events: none;
 }
 .controls-hint b { color: var(--text); font-weight: 600; }
+#fpsMeter {
+  position: absolute; right: calc(14px + env(safe-area-inset-right, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  font-family: var(--font-head); font-size: .72rem; font-weight: 600; letter-spacing: .08em;
+  background: rgba(9,14,11,.72); border: 1px solid var(--line); border-radius: 999px;
+  padding: 5px 12px; color: var(--muted); pointer-events: none;
+}
 
 /* ---------- Announcement ---------- */
 #announce {
@@ -211,8 +217,8 @@ body.touch #ballArrow { bottom: calc(244px + env(safe-area-inset-bottom, 0px)); 
   transition: transform .18s ease, background .18s ease;
 }
 .btn-play:hover { background: var(--green); transform: translateY(-2px); }
-#vrBtn { border-color: var(--gold); color: var(--gold); }
-#vrBtn:hover { background: rgba(245,197,24,.12); }
+#vrBtn, #exploreBtn { border-color: var(--gold); color: var(--gold); }
+#vrBtn:hover, #exploreBtn:hover { background: rgba(245,197,24,.12); }
 .btn-secondary {
   margin-top: 12px; width: 100%;
   font-family: var(--font-head); font-weight: 600; font-size: 1rem;
