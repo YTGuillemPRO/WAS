@@ -9,6 +9,9 @@ const FIELD_X = 10;
 const FIELD_Z = 7;
 const BALL_R = 0.38;
 const CHARACTER_R = 0.55;
+const GRAVITY = 9.81;
+const FIXED_TIME_STEP = 1 / 120;
+const MAX_PHYSICS_STEPS = 8;
 const keys = new Set();
 const touchDirections = new Set();
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -251,13 +254,17 @@ const character = {
 const ball = {
   position: new THREE.Vector3(3, BALL_R, 0),
   velocity: new THREE.Vector3(),
+  angularVelocity: new THREE.Vector3(),
+  onGround: true,
 };
 const rollAxis = new THREE.Vector3();
+const magnusForce = new THREE.Vector3();
 const cameraTarget = new THREE.Vector3(0, 0.7, 0);
 const desiredCameraTarget = new THREE.Vector3();
 const inputDirection = { x: 0, z: 0 };
 let statusTime = 0;
 let previousTime = 0;
+let physicsAccumulator = 0;
 
 function setStatus(message, seconds = 1.5) {
   status.textContent = message;
@@ -272,6 +279,9 @@ function reset() {
   character.kickTime = 0;
   ball.position.set(3, BALL_R, 0);
   ball.velocity.set(0, 0, 0);
+  ball.angularVelocity.set(0, 0, 0);
+  ball.onGround = true;
+  physicsAccumulator = 0;
   ballMesh.rotation.set(0, 0, 0);
   cameraTarget.set(0, 0.7, 0);
   setStatus("A punt per jugar en 3D", 0);
@@ -372,15 +382,19 @@ function kick() {
   const direction = dist > 0.01
     ? { x: dx / dist, z: dz / dist }
     : { x: character.facing.x, z: character.facing.z };
-  ball.velocity.set(direction.x * 8.2, 4.8, direction.z * 8.2);
+  const kickSpeed = 8.4;
+  ball.velocity.set(direction.x * kickSpeed, 5.0, direction.z * kickSpeed);
+  // Topspin makes the ball roll realistically; a little sidespin adds curve.
+  ball.angularVelocity.set(direction.z * 17, 2.4, -direction.x * 17);
   ball.position.x = character.position.x + direction.x * 1.05;
   ball.position.z = character.position.z + direction.z * 1.05;
-  ball.position.y = Math.max(ball.position.y, BALL_R + 0.08);
+  ball.position.y = Math.max(ball.position.y, BALL_R + 0.12);
+  ball.onGround = false;
   character.kickTime = 0.35;
   setStatus("Patada!");
 }
 
-function update(dt) {
+function stepCharacter(dt) {
   const direction = directionFromInput();
   const speed = 4.8;
   const smoothing = 1 - Math.exp(-12 * dt);
@@ -397,64 +411,219 @@ function update(dt) {
   const horizontalSpeed = Math.hypot(character.velocity.x, character.velocity.z);
   character.phase += dt * (4 + horizontalSpeed * 2);
   if (character.kickTime > 0) character.kickTime = Math.max(0, character.kickTime - dt);
+}
 
-  // Ball gravity, ground bounce and rolling friction.
-  ball.velocity.y -= 9.8 * dt;
-  ball.position.addScaledVector(ball.velocity, dt);
-  if (ball.position.y < BALL_R) {
-    ball.position.y = BALL_R;
-    if (ball.velocity.y < -1.1) ball.velocity.y = -ball.velocity.y * 0.55;
-    else ball.velocity.y = 0;
+function applyAirResistance(dt) {
+  const speed = ball.velocity.length();
+  if (speed < 0.0001) return;
+  // Linear plus quadratic drag approximates air resistance at soccer-ball speeds.
+  const drag = 0.012 * speed + 0.004 * speed * speed;
+  const scale = Math.max(0, 1 - (drag / speed) * dt);
+  ball.velocity.multiplyScalar(scale);
+}
+
+function bounceGround() {
+  if (ball.position.y > BALL_R) {
+    ball.onGround = false;
+    return;
   }
-  const onGround = ball.position.y <= BALL_R + 0.03;
-  const drag = Math.exp(-(onGround ? 1.5 : 0.12) * dt);
-  ball.velocity.x *= drag;
-  ball.velocity.z *= drag;
-  if (Math.hypot(ball.velocity.x, ball.velocity.z) < 0.08) {
-    ball.velocity.x = 0;
-    ball.velocity.z = 0;
+  ball.position.y = BALL_R;
+  if (ball.velocity.y > 0) {
+    ball.onGround = false;
+    return;
   }
 
+  const impactSpeed = -ball.velocity.y;
+  if (impactSpeed > 0.65) {
+    const restitution = clamp(0.62 - impactSpeed * 0.012, 0.42, 0.62);
+    const normalDelta = (1 + restitution) * impactSpeed;
+    ball.velocity.y = impactSpeed * restitution;
+
+    // Friction at the contact point changes both translation and spin.
+    const contactX = ball.velocity.x + ball.angularVelocity.z * BALL_R;
+    const contactZ = ball.velocity.z - ball.angularVelocity.x * BALL_R;
+    const contactSpeed = Math.hypot(contactX, contactZ);
+    if (contactSpeed > 0.001) {
+      const tx = contactX / contactSpeed;
+      const tz = contactZ / contactSpeed;
+      // For a solid sphere, a tangential impulse changes slip by 3.5 times
+      // the linear velocity change (I = 2/5 mr²).
+      const frictionDelta = Math.min(contactSpeed / 3.5, 0.32 * normalDelta);
+      ball.velocity.x -= tx * frictionDelta;
+      ball.velocity.z -= tz * frictionDelta;
+      ball.angularVelocity.x += 2.5 * tz * frictionDelta;
+      ball.angularVelocity.z -= 2.5 * tx * frictionDelta;
+    }
+    ball.onGround = false;
+  } else {
+    ball.velocity.y = 0;
+    ball.onGround = true;
+  }
+}
+
+function bounceWalls() {
   const minX = -FIELD_X + BALL_R + 0.2;
   const maxX = FIELD_X - BALL_R - 0.2;
   const minZ = -FIELD_Z + BALL_R + 0.2;
   const maxZ = FIELD_Z - BALL_R - 0.2;
+
   if (ball.position.x < minX) {
     ball.position.x = minX;
-    ball.velocity.x = Math.abs(ball.velocity.x) * 0.72;
+    if (ball.velocity.x < 0) {
+      const tangentSpeed = ball.velocity.z;
+      ball.velocity.x = -ball.velocity.x * 0.68;
+      ball.velocity.z *= 0.94;
+      ball.angularVelocity.y -= tangentSpeed * 0.06;
+    }
   } else if (ball.position.x > maxX) {
     ball.position.x = maxX;
-    ball.velocity.x = -Math.abs(ball.velocity.x) * 0.72;
-  }
-  if (ball.position.z < minZ) {
-    ball.position.z = minZ;
-    ball.velocity.z = Math.abs(ball.velocity.z) * 0.72;
-  } else if (ball.position.z > maxZ) {
-    ball.position.z = maxZ;
-    ball.velocity.z = -Math.abs(ball.velocity.z) * 0.72;
-  }
-
-  // Body collision lets the character nudge the ball while running.
-  if (ball.position.y < 1.25) {
-    const dx = ball.position.x - character.position.x;
-    const dz = ball.position.z - character.position.z;
-    const rawDist = Math.hypot(dx, dz);
-    const minDist = CHARACTER_R + BALL_R;
-    if (rawDist < minDist) {
-      const dist = rawDist || 1;
-      const nx = rawDist > 0.001 ? dx / dist : character.facing.x;
-      const nz = rawDist > 0.001 ? dz / dist : character.facing.z;
-      ball.position.x = character.position.x + nx * (minDist + 0.02);
-      ball.position.z = character.position.z + nz * (minDist + 0.02);
-      const relativeSpeed = (character.velocity.x - ball.velocity.x) * nx + (character.velocity.z - ball.velocity.z) * nz;
-      if (relativeSpeed > 0) {
-        ball.velocity.x += nx * relativeSpeed * 0.72;
-        ball.velocity.z += nz * relativeSpeed * 0.72;
-        if (onGround) ball.velocity.y = Math.max(ball.velocity.y, 1.1);
-      }
+    if (ball.velocity.x > 0) {
+      const tangentSpeed = ball.velocity.z;
+      ball.velocity.x = -ball.velocity.x * 0.68;
+      ball.velocity.z *= 0.94;
+      ball.angularVelocity.y += tangentSpeed * 0.06;
     }
   }
 
+  if (ball.position.z < minZ) {
+    ball.position.z = minZ;
+    if (ball.velocity.z < 0) {
+      const tangentSpeed = ball.velocity.x;
+      ball.velocity.z = -ball.velocity.z * 0.68;
+      ball.velocity.x *= 0.94;
+      ball.angularVelocity.y += tangentSpeed * 0.06;
+    }
+  } else if (ball.position.z > maxZ) {
+    ball.position.z = maxZ;
+    if (ball.velocity.z > 0) {
+      const tangentSpeed = ball.velocity.x;
+      ball.velocity.z = -ball.velocity.z * 0.68;
+      ball.velocity.x *= 0.94;
+      ball.angularVelocity.y -= tangentSpeed * 0.06;
+    }
+  }
+}
+
+function collideWithCharacter() {
+  if (ball.position.y > 1.35) return;
+  const dx = ball.position.x - character.position.x;
+  const dz = ball.position.z - character.position.z;
+  const rawDist = Math.hypot(dx, dz);
+  const minDist = CHARACTER_R + BALL_R;
+  if (rawDist >= minDist) return;
+
+  const dist = rawDist || 1;
+  const nx = rawDist > 0.001 ? dx / dist : character.facing.x;
+  const nz = rawDist > 0.001 ? dz / dist : character.facing.z;
+  ball.position.x = character.position.x + nx * (minDist + 0.02);
+  ball.position.z = character.position.z + nz * (minDist + 0.02);
+
+  const relativeX = ball.velocity.x - character.velocity.x;
+  const relativeZ = ball.velocity.z - character.velocity.z;
+  const normalSpeed = relativeX * nx + relativeZ * nz;
+  if (normalSpeed >= 0) return;
+
+  // Impulse against a moving, effectively infinite-mass character.
+  const restitution = 0.58;
+  const normalDelta = -(1 + restitution) * normalSpeed;
+  ball.velocity.x += nx * normalDelta;
+  ball.velocity.z += nz * normalDelta;
+
+  const tangentX = -nz;
+  const tangentZ = nx;
+  const tangentSpeed = relativeX * tangentX + relativeZ * tangentZ;
+  const frictionDelta = clamp(-tangentSpeed * 0.16, -0.7, 0.7);
+  ball.velocity.x += tangentX * frictionDelta;
+  ball.velocity.z += tangentZ * frictionDelta;
+  ball.angularVelocity.y += tangentSpeed * 0.28;
+
+  if (normalSpeed < -1.5) {
+    ball.velocity.y = Math.max(ball.velocity.y, 1.0);
+    ball.onGround = false;
+  }
+}
+
+function applyGroundContact(dt) {
+  // Continuing contact friction couples rolling and spin instead of merely
+  // slowing the ball down. This also lets backspin and topspin affect roll.
+  const contactX = ball.velocity.x + ball.angularVelocity.z * BALL_R;
+  const contactZ = ball.velocity.z - ball.angularVelocity.x * BALL_R;
+  const contactSpeed = Math.hypot(contactX, contactZ);
+  if (contactSpeed > 0.0001) {
+    const tx = contactX / contactSpeed;
+    const tz = contactZ / contactSpeed;
+    const frictionDelta = Math.min(contactSpeed / 3.5, 0.30 * GRAVITY * dt);
+    ball.velocity.x -= tx * frictionDelta;
+    ball.velocity.z -= tz * frictionDelta;
+    ball.angularVelocity.x += 2.5 * tz * frictionDelta;
+    ball.angularVelocity.z -= 2.5 * tx * frictionDelta;
+  }
+
+  // A small rolling resistance represents grass and surface deformation.
+  const horizontalSpeed = Math.hypot(ball.velocity.x, ball.velocity.z);
+  if (horizontalSpeed > 0.0001) {
+    const nextSpeed = Math.max(0, horizontalSpeed - 0.10 * dt);
+    const scale = nextSpeed / horizontalSpeed;
+    ball.velocity.x *= scale;
+    ball.velocity.z *= scale;
+  }
+  ball.angularVelocity.y *= Math.exp(-1.8 * dt);
+
+  if (
+    Math.hypot(ball.velocity.x, ball.velocity.z) < 0.015 &&
+    Math.abs(ball.angularVelocity.x) < 0.05 &&
+    Math.abs(ball.angularVelocity.z) < 0.05
+  ) {
+    ball.velocity.x = 0;
+    ball.velocity.z = 0;
+    ball.angularVelocity.x = 0;
+    ball.angularVelocity.z = 0;
+  }
+}
+
+function integrateBallRotation(dt) {
+  const angularSpeed = ball.angularVelocity.length();
+  if (angularSpeed < 0.0001) return;
+  rollAxis.copy(ball.angularVelocity).multiplyScalar(1 / angularSpeed);
+  ballMesh.rotateOnWorldAxis(rollAxis, angularSpeed * dt);
+}
+
+function stepBallPhysics(dt) {
+  ball.velocity.y -= GRAVITY * dt;
+  applyAirResistance(dt);
+
+  if (!ball.onGround) {
+    // Magnus effect: spin can bend the flight path slightly.
+    magnusForce.crossVectors(ball.angularVelocity, ball.velocity).multiplyScalar(0.012);
+    ball.velocity.addScaledVector(magnusForce, dt);
+    ball.angularVelocity.multiplyScalar(Math.exp(-0.18 * dt));
+  }
+
+  ball.position.addScaledVector(ball.velocity, dt);
+  ball.onGround = false;
+  bounceGround();
+  bounceWalls();
+  collideWithCharacter();
+  if (ball.onGround) applyGroundContact(dt);
+  integrateBallRotation(dt);
+}
+
+function update(dt) {
+  physicsAccumulator = Math.min(
+    physicsAccumulator + dt,
+    FIXED_TIME_STEP * MAX_PHYSICS_STEPS
+  );
+  let steps = 0;
+  while (physicsAccumulator >= FIXED_TIME_STEP && steps < MAX_PHYSICS_STEPS) {
+    stepCharacter(FIXED_TIME_STEP);
+    stepBallPhysics(FIXED_TIME_STEP);
+    physicsAccumulator -= FIXED_TIME_STEP;
+    steps += 1;
+  }
+  if (steps === MAX_PHYSICS_STEPS) physicsAccumulator = 0;
+
+  const horizontalSpeed = Math.hypot(character.velocity.x, character.velocity.z);
+  const speed = 4.8;
   characterGroup.position.copy(character.position);
   characterGroup.rotation.y = Math.atan2(character.facing.x, character.facing.z);
   ballMesh.position.copy(ball.position);
@@ -468,12 +637,6 @@ function update(dt) {
   if (character.kickTime > 0) {
     const progress = 1 - character.kickTime / 0.35;
     rightLeg.rotation.x -= Math.sin(progress * Math.PI) * 1.15;
-  }
-
-  const ballSpeed = Math.hypot(ball.velocity.x, ball.velocity.z);
-  if (ballSpeed > 0.05) {
-    rollAxis.set(ball.velocity.z, 0, -ball.velocity.x).normalize();
-    ballMesh.rotateOnWorldAxis(rollAxis, (ballSpeed * dt) / BALL_R);
   }
 
   desiredCameraTarget.set(character.position.x * 0.10, 0.7, character.position.z * 0.10);

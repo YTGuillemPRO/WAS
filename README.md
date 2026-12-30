@@ -1,6 +1,6 @@
 # Un personatge i una pilota 3D
 
-Una demo web 3D mínima: un personatge que es mou i una pilota amb gravetat, rebots i patada.
+Una demo web 3D mínima: un personatge que es mou i una pilota amb física avanzada: passos fixos, gravetat, arrastre d'aire, fricció, rodadura, Giro i efecte Magnus.
 
 ## Com jugar
 
