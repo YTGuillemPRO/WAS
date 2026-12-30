@@ -98,7 +98,7 @@ h1 span { color: var(--orange); }
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: 16px;
-  background: var(--green);
+  background: #dcefe4;
 }
 
 canvas {

@@ -1,6 +1,6 @@
-# Un personatge i una pilota
+# Un personatge i una pilota 3D
 
-Una demo web mínima i sense dependències: un personatge que es mou i una pilota que es pot patejar.
+Una demo web 3D mínima: un personatge que es mou i una pilota amb gravetat, rebots i patada.
 
 ## Com jugar
 
@@ -9,4 +9,4 @@ Una demo web mínima i sense dependències: un personatge que es mou i una pilot
 - **R**: reinicia.
 - En mòbil, utilitza els controls tàctils.
 
-Obre `index.html` al navegador o sirveix la carpeta amb `python3 -m http.server 3000`.
+Three.js està inclòs localment a `vendor/`, així que la demo no depèn d’un CDN. Per carregar els mòduls ES correctament, sirveix la carpeta amb `python3 -m http.server 3000` i obre `http://localhost:3000`.

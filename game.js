@@ -1,378 +1,452 @@
-(() => {
-  const canvas = document.getElementById("gameCanvas");
-  const frame = document.getElementById("gameFrame");
-  const status = document.getElementById("gameStatus");
-  const ctx = canvas.getContext("2d");
+import * as THREE from "./vendor/three.module.min.js";
 
-  const view = { w: 0, h: 0 };
-  const keys = new Set();
-  const touchDirections = new Set();
-  let dpr = 1;
-  let character = null;
-  let ball = null;
-  let previousTime = 0;
-  let statusTime = 0;
+const canvas = document.getElementById("gameCanvas");
+const frame = document.getElementById("gameFrame");
+const status = document.getElementById("gameStatus");
 
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const FIELD_X = 10;
+const FIELD_Z = 7;
+const BALL_R = 0.38;
+const CHARACTER_R = 0.55;
+const keys = new Set();
+const touchDirections = new Set();
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-  function setStatus(message, seconds = 1.5) {
-    status.textContent = message;
-    statusTime = seconds;
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+} catch (error) {
+  status.textContent = "WebGL no està disponible";
+  console.error(error);
+  throw error;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdcefe4);
+scene.fog = new THREE.Fog(0xdcefe4, 26, 52);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+camera.position.set(11, 10, 14);
+camera.lookAt(0, 0.7, 0);
+
+const hemisphere = new THREE.HemisphereLight(0xffffff, 0x315c43, 2.1);
+scene.add(hemisphere);
+
+const sun = new THREE.DirectionalLight(0xffffff, 3.1);
+sun.position.set(6, 12, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -14;
+sun.shadow.camera.right = 14;
+sun.shadow.camera.top = 14;
+sun.shadow.camera.bottom = -14;
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far = 40;
+sun.shadow.bias = -0.0005;
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+scene.add(sun.target);
+
+function material(color, options = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.78, ...options });
+}
+
+function addMesh(parent, geometry, meshMaterial, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(geometry, meshMaterial);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function createFieldTexture() {
+  const textureCanvas = document.createElement("canvas");
+  textureCanvas.width = 1024;
+  textureCanvas.height = 720;
+  const ctx = textureCanvas.getContext("2d");
+  ctx.fillStyle = "#65ad68";
+  ctx.fillRect(0, 0, textureCanvas.width, textureCanvas.height);
+
+  const stripe = textureCanvas.width / 12;
+  ctx.fillStyle = "rgba(255,255,255,.10)";
+  for (let x = 0; x < textureCanvas.width; x += stripe * 2) {
+    ctx.fillRect(x, 0, stripe, textureCanvas.height);
   }
 
-  function reset() {
-    const size = Math.min(view.w, view.h);
-    character = {
-      x: view.w * 0.32,
-      y: view.h * 0.57,
-      r: Math.max(19, size * 0.052),
-      vx: 0,
-      vy: 0,
-      facing: { x: 1, y: 0 },
-      phase: 0,
-    };
-    ball = {
-      x: view.w * 0.67,
-      y: view.h * 0.46,
-      r: Math.max(14, size * 0.037),
-      vx: 0,
-      vy: 0,
-      rotation: 0,
-    };
-    setStatus("A punt per jugar", 0);
-  }
+  ctx.strokeStyle = "rgba(255,255,255,.82)";
+  ctx.lineWidth = 5;
+  ctx.strokeRect(28, 28, textureCanvas.width - 56, textureCanvas.height - 56);
+  ctx.beginPath();
+  ctx.moveTo(textureCanvas.width / 2, 28);
+  ctx.lineTo(textureCanvas.width / 2, textureCanvas.height - 28);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(textureCanvas.width / 2, textureCanvas.height / 2, 92, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,.82)";
+  ctx.beginPath();
+  ctx.arc(textureCanvas.width / 2, textureCanvas.height / 2, 7, 0, Math.PI * 2);
+  ctx.fill();
 
-  function resize() {
-    const rect = frame.getBoundingClientRect();
-    const oldW = view.w;
-    const oldH = view.h;
-    view.w = Math.max(1, rect.width);
-    view.h = Math.max(1, rect.height);
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(view.w * dpr);
-    canvas.height = Math.round(view.h * dpr);
+  [-1, 1].forEach((side) => {
+    const x = side < 0 ? 28 : textureCanvas.width - 218;
+    ctx.strokeRect(x, 190, 190, textureCanvas.height - 380);
+    ctx.strokeRect(x, 265, 105, textureCanvas.height - 530);
+  });
 
-    if (!character || !ball) {
-      reset();
-      return;
-    }
+  const texture = new THREE.CanvasTexture(textureCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return texture;
+}
 
-    if (oldW && oldH) {
-      character.x *= view.w / oldW;
-      character.y *= view.h / oldH;
-      ball.x *= view.w / oldW;
-      ball.y *= view.h / oldH;
-    }
-    const size = Math.min(view.w, view.h);
-    character.r = Math.max(19, size * 0.052);
-    ball.r = Math.max(14, size * 0.037);
-  }
+const outerGround = new THREE.Mesh(
+  new THREE.PlaneGeometry(80, 80),
+  material(0xc4ddc7, { roughness: 1 })
+);
+outerGround.rotation.x = -Math.PI / 2;
+outerGround.position.y = -0.09;
+outerGround.receiveShadow = true;
+scene.add(outerGround);
 
-  function directionFromInput() {
-    let x = 0;
-    let y = 0;
-    if (keys.has("ArrowLeft") || keys.has("KeyA") || touchDirections.has("left")) x -= 1;
-    if (keys.has("ArrowRight") || keys.has("KeyD") || touchDirections.has("right")) x += 1;
-    if (keys.has("ArrowUp") || keys.has("KeyW") || touchDirections.has("up")) y -= 1;
-    if (keys.has("ArrowDown") || keys.has("KeyS") || touchDirections.has("down")) y += 1;
-    const length = Math.hypot(x, y);
-    if (!length) return { x: 0, y: 0 };
-    return { x: x / length, y: y / length };
-  }
+const field = new THREE.Mesh(
+  new THREE.PlaneGeometry(FIELD_X * 2 + 2, FIELD_Z * 2 + 2),
+  material(0xffffff, { map: createFieldTexture(), roughness: 1 })
+);
+field.rotation.x = -Math.PI / 2;
+field.position.y = -0.03;
+field.receiveShadow = true;
+scene.add(field);
 
-  function kick() {
-    if (!character || !ball) return;
-    const dx = ball.x - character.x;
-    const dy = ball.y - character.y;
-    const dist = Math.hypot(dx, dy);
-    const reach = character.r + ball.r + Math.min(view.w, view.h) * 0.18;
-    if (dist > reach) {
-      setStatus("Apropa’t a la pilota");
-      return;
-    }
+// One low-poly character, built entirely from 3D primitives.
+const characterGroup = new THREE.Group();
+scene.add(characterGroup);
 
-    const direction = dist > 1 ? { x: dx / dist, y: dy / dist } : character.facing;
-    const power = Math.min(view.w, view.h) * 1.25;
-    ball.vx = direction.x * power;
-    ball.vy = direction.y * power;
-    ball.x = character.x + direction.x * (character.r + ball.r + 5);
-    ball.y = character.y + direction.y * (character.r + ball.r + 5);
-    setStatus("Patada!");
-  }
+const skinMaterial = material(0xf2bd91);
+const shirtMaterial = material(0xef5b3f);
+const darkMaterial = material(0x173f35);
+const whiteMaterial = material(0xfffef9);
+const hairMaterial = material(0x3b2d28);
+const bootMaterial = material(0x173f35, { roughness: 0.45 });
 
-  function update(dt) {
-    if (!character || !ball) return;
-    const direction = directionFromInput();
-    const size = Math.min(view.w, view.h);
-    const speed = size * 0.49;
-    const smoothing = 1 - Math.exp(-12 * dt);
-    character.vx += (direction.x * speed - character.vx) * smoothing;
-    character.vy += (direction.y * speed - character.vy) * smoothing;
-    character.x += character.vx * dt;
-    character.y += character.vy * dt;
+addMesh(characterGroup, new THREE.CylinderGeometry(0.36, 0.40, 0.34, 20), darkMaterial, 0, 0.80, 0);
+addMesh(characterGroup, new THREE.CylinderGeometry(0.34, 0.43, 0.78, 20), shirtMaterial, 0, 1.25, 0);
+addMesh(characterGroup, new THREE.CylinderGeometry(0.35, 0.39, 0.12, 20), whiteMaterial, 0, 1.35, 0);
 
-    const characterMargin = character.r + 18;
-    character.x = clamp(character.x, characterMargin, view.w - characterMargin);
-    character.y = clamp(character.y, characterMargin, view.h - characterMargin);
+const hair = addMesh(characterGroup, new THREE.SphereGeometry(0.33, 20, 14), hairMaterial, 0, 1.96, -0.07);
+hair.scale.set(1, 1.04, 1);
+const head = addMesh(characterGroup, new THREE.SphereGeometry(0.30, 24, 18), skinMaterial, 0, 1.93, 0.07);
+head.scale.set(1, 1.05, 1);
 
-    if (direction.x || direction.y) {
-      character.facing = direction;
-      character.phase += dt * 10;
-    }
+[-1, 1].forEach((side) => {
+  addMesh(characterGroup, new THREE.SphereGeometry(0.075, 12, 10), skinMaterial, side * 0.29, 1.93, 0.06);
+  addMesh(characterGroup, new THREE.SphereGeometry(0.035, 10, 8), darkMaterial, side * 0.10, 1.97, 0.355);
+});
+addMesh(characterGroup, new THREE.SphereGeometry(0.055, 12, 10), skinMaterial, 0, 1.88, 0.37);
 
-    ball.x += ball.vx * dt;
-    ball.y += ball.vy * dt;
-    const drag = Math.exp(-1.65 * dt);
-    ball.vx *= drag;
-    ball.vy *= drag;
-    if (Math.hypot(ball.vx, ball.vy) < 3) {
-      ball.vx = 0;
-      ball.vy = 0;
-    }
-    ball.rotation += (ball.vx * dt) / Math.max(1, ball.r);
+function makeArm(side) {
+  const pivot = new THREE.Group();
+  pivot.position.set(side * 0.43, 1.48, 0);
+  pivot.rotation.z = side * -0.13;
+  addMesh(pivot, new THREE.CylinderGeometry(0.11, 0.11, 0.28, 12), shirtMaterial, 0, -0.12, 0);
+  addMesh(pivot, new THREE.CylinderGeometry(0.075, 0.09, 0.58, 12), skinMaterial, 0, -0.48, 0);
+  addMesh(pivot, new THREE.SphereGeometry(0.10, 12, 10), skinMaterial, 0, -0.82, 0);
+  characterGroup.add(pivot);
+  return pivot;
+}
 
-    const ballMargin = ball.r + 18;
-    if (ball.x < ballMargin) {
-      ball.x = ballMargin;
-      ball.vx = Math.abs(ball.vx) * 0.72;
-    } else if (ball.x > view.w - ballMargin) {
-      ball.x = view.w - ballMargin;
-      ball.vx = -Math.abs(ball.vx) * 0.72;
-    }
-    if (ball.y < ballMargin) {
-      ball.y = ballMargin;
-      ball.vy = Math.abs(ball.vy) * 0.72;
-    } else if (ball.y > view.h - ballMargin) {
-      ball.y = view.h - ballMargin;
-      ball.vy = -Math.abs(ball.vy) * 0.72;
-    }
+function makeLeg(side) {
+  const pivot = new THREE.Group();
+  pivot.position.set(side * 0.18, 0.75, 0);
+  addMesh(pivot, new THREE.CylinderGeometry(0.10, 0.12, 0.60, 12), skinMaterial, 0, -0.30, 0);
+  addMesh(pivot, new THREE.CylinderGeometry(0.11, 0.12, 0.25, 12), whiteMaterial, 0, -0.52, 0);
+  addMesh(pivot, new THREE.BoxGeometry(0.22, 0.16, 0.38), bootMaterial, 0, -0.65, 0.12);
+  characterGroup.add(pivot);
+  return pivot;
+}
 
-    // A gentle body collision also makes the ball respond while running.
-    const dx = ball.x - character.x;
-    const dy = ball.y - character.y;
-    const rawDist = Math.hypot(dx, dy);
-    const dist = rawDist || 1;
-    const minDist = character.r + ball.r;
-    if (rawDist < minDist) {
-      const nx = rawDist > 0.001 ? dx / dist : character.facing.x;
-      const ny = rawDist > 0.001 ? dy / dist : character.facing.y;
-      ball.x = character.x + nx * (minDist + 1);
-      ball.y = character.y + ny * (minDist + 1);
-      const relativeSpeed = (character.vx - ball.vx) * nx + (character.vy - ball.vy) * ny;
-      if (relativeSpeed > 0) {
-        ball.vx += nx * relativeSpeed * 0.72;
-        ball.vy += ny * relativeSpeed * 0.72;
-      }
-    }
+const leftArm = makeArm(-1);
+const rightArm = makeArm(1);
+const leftLeg = makeLeg(-1);
+const rightLeg = makeLeg(1);
 
-    if (statusTime > 0) {
-      statusTime -= dt;
-      if (statusTime <= 0) status.textContent = "A punt per jugar";
-    }
-  }
+function createBallTexture() {
+  const textureCanvas = document.createElement("canvas");
+  textureCanvas.width = 512;
+  textureCanvas.height = 256;
+  const ctx = textureCanvas.getContext("2d");
+  ctx.fillStyle = "#fffef9";
+  ctx.fillRect(0, 0, textureCanvas.width, textureCanvas.height);
 
-  function roundedRect(x, y, width, height, radius) {
-    const r = Math.min(radius, width / 2, height / 2);
+  function pentagon(x, y, radius) {
     ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + width - r, y);
-    ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-    ctx.lineTo(x + width, y + height - r);
-    ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-    ctx.lineTo(x + r, y + height);
-    ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  }
-
-  function polygon(x, y, radius, sides, rotation = 0) {
-    ctx.beginPath();
-    for (let i = 0; i < sides; i += 1) {
-      const angle = rotation + (i / sides) * Math.PI * 2;
+    for (let i = 0; i < 5; i += 1) {
+      const angle = -Math.PI / 2 + (i / 5) * Math.PI * 2;
       const px = x + Math.cos(angle) * radius;
       const py = y + Math.sin(angle) * radius;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
+    ctx.fill();
   }
 
-  function drawField() {
-    const gradient = ctx.createLinearGradient(0, 0, view.w, view.h);
-    gradient.addColorStop(0, "#e1f1df");
-    gradient.addColorStop(1, "#cfe6d2");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, view.w, view.h);
-
-    const stripeWidth = Math.max(42, view.w / 11);
-    ctx.fillStyle = "rgba(255,255,255,.12)";
-    for (let x = 0; x < view.w; x += stripeWidth * 2) {
-      ctx.fillRect(x, 0, stripeWidth, view.h);
+  ctx.fillStyle = "#173f35";
+  for (let row = 0; row < 5; row += 1) {
+    for (let col = 0; col < 9; col += 1) {
+      pentagon(col * 64 + (row % 2) * 32, row * 58 + 28, 17);
     }
+  }
+  const texture = new THREE.CanvasTexture(textureCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return texture;
+}
 
-    ctx.strokeStyle = "rgba(23,63,53,.25)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(18, 18, view.w - 36, view.h - 36);
-    ctx.beginPath();
-    ctx.moveTo(view.w / 2, 18);
-    ctx.lineTo(view.w / 2, view.h - 18);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(view.w / 2, view.h / 2, Math.min(view.w, view.h) * 0.13, 0, Math.PI * 2);
-    ctx.stroke();
+const ballMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(BALL_R, 32, 24),
+  material(0xffffff, { map: createBallTexture(), roughness: 0.52 })
+);
+ballMesh.castShadow = true;
+ballMesh.receiveShadow = true;
+scene.add(ballMesh);
+
+const character = {
+  position: new THREE.Vector3(-3, 0, 2),
+  velocity: new THREE.Vector3(),
+  facing: new THREE.Vector3(1, 0, 0),
+  phase: 0,
+  kickTime: 0,
+};
+const ball = {
+  position: new THREE.Vector3(3, BALL_R, 0),
+  velocity: new THREE.Vector3(),
+};
+const rollAxis = new THREE.Vector3();
+const cameraTarget = new THREE.Vector3(0, 0.7, 0);
+let statusTime = 0;
+let previousTime = 0;
+
+function setStatus(message, seconds = 1.5) {
+  status.textContent = message;
+  statusTime = seconds;
+}
+
+function reset() {
+  character.position.set(-3, 0, 2);
+  character.velocity.set(0, 0, 0);
+  character.facing.set(1, 0, 0);
+  character.phase = 0;
+  character.kickTime = 0;
+  ball.position.set(3, BALL_R, 0);
+  ball.velocity.set(0, 0, 0);
+  ballMesh.rotation.set(0, 0, 0);
+  cameraTarget.set(0, 0.7, 0);
+  setStatus("A punt per jugar en 3D", 0);
+}
+
+function resize() {
+  const rect = frame.getBoundingClientRect();
+  const width = Math.max(1, rect.width);
+  const height = Math.max(1, rect.height);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.fov = camera.aspect < 1 ? 55 : 45;
+  camera.updateProjectionMatrix();
+}
+
+function directionFromInput() {
+  let x = 0;
+  let z = 0;
+  if (keys.has("ArrowLeft") || keys.has("KeyA") || touchDirections.has("left")) x -= 1;
+  if (keys.has("ArrowRight") || keys.has("KeyD") || touchDirections.has("right")) x += 1;
+  if (keys.has("ArrowUp") || keys.has("KeyW") || touchDirections.has("up")) z -= 1;
+  if (keys.has("ArrowDown") || keys.has("KeyS") || touchDirections.has("down")) z += 1;
+  const length = Math.hypot(x, z);
+  if (!length) return { x: 0, z: 0 };
+  return { x: x / length, z: z / length };
+}
+
+function kick() {
+  const dx = ball.position.x - character.position.x;
+  const dz = ball.position.z - character.position.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist > 2.15) {
+    setStatus("Apropa’t a la pilota");
+    return;
   }
 
-  function drawCharacter() {
-    const { x, y, r, facing, phase } = character;
-    const angle = Math.atan2(facing.y, facing.x);
-    const walk = Math.sin(phase) * r * 0.12;
+  const direction = dist > 0.01
+    ? { x: dx / dist, z: dz / dist }
+    : { x: character.facing.x, z: character.facing.z };
+  ball.velocity.set(direction.x * 8.2, 4.8, direction.z * 8.2);
+  ball.position.x = character.position.x + direction.x * 1.05;
+  ball.position.z = character.position.z + direction.z * 1.05;
+  ball.position.y = Math.max(ball.position.y, BALL_R + 0.08);
+  character.kickTime = 0.35;
+  setStatus("Patada!");
+}
 
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = "rgba(23,63,53,.16)";
-    ctx.beginPath();
-    ctx.ellipse(0, r * 0.72, r * 0.95, r * 0.34, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.rotate(angle);
+function update(dt) {
+  const direction = directionFromInput();
+  const speed = 4.8;
+  const smoothing = 1 - Math.exp(-12 * dt);
+  character.velocity.x += (direction.x * speed - character.velocity.x) * smoothing;
+  character.velocity.z += (direction.z * speed - character.velocity.z) * smoothing;
+  character.position.addScaledVector(character.velocity, dt);
+  character.position.x = clamp(character.position.x, -FIELD_X + 0.8, FIELD_X - 0.8);
+  character.position.z = clamp(character.position.z, -FIELD_Z + 0.8, FIELD_Z - 0.8);
 
-    // Legs and boots.
-    ctx.fillStyle = "#173f35";
-    roundedRect(-r * 0.72, -r * 0.55 + walk, r * 0.78, r * 0.3, r * 0.12);
-    ctx.fill();
-    roundedRect(-r * 0.72, r * 0.25 - walk, r * 0.78, r * 0.3, r * 0.12);
-    ctx.fill();
-
-    // Arms.
-    ctx.fillStyle = "#f2bd91";
-    ctx.beginPath();
-    ctx.arc(r * 0.02, -r * 0.73, r * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(r * 0.02, r * 0.73, r * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Jersey.
-    ctx.fillStyle = "#ef5b3f";
-    ctx.beginPath();
-    ctx.arc(-r * 0.1, 0, r * 0.72, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#fffef9";
-    roundedRect(-r * 0.32, -r * 0.13, r * 0.55, r * 0.26, r * 0.08);
-    ctx.fill();
-
-    // Hair behind the face, then the face itself.
-    ctx.fillStyle = "#3b2d28";
-    ctx.beginPath();
-    ctx.arc(r * 0.32, 0, r * 0.52, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#f2bd91";
-    ctx.beginPath();
-    ctx.arc(r * 0.57, 0, r * 0.39, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Eyes and a tiny smile.
-    ctx.fillStyle = "#173f35";
-    ctx.beginPath();
-    ctx.arc(r * 0.76, -r * 0.14, r * 0.045, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(r * 0.76, r * 0.14, r * 0.045, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#b56f58";
-    ctx.lineWidth = Math.max(1.5, r * 0.045);
-    ctx.beginPath();
-    ctx.arc(r * 0.78, 0, r * 0.13, -0.65, 0.65);
-    ctx.stroke();
-    ctx.restore();
+  if (direction.x || direction.z) {
+    character.facing.set(direction.x, 0, direction.z).normalize();
   }
 
-  function drawBall() {
-    const { x, y, r, rotation } = ball;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = "rgba(23,63,53,.17)";
-    ctx.beginPath();
-    ctx.ellipse(0, r * 0.78, r * 0.9, r * 0.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.rotate(rotation);
+  const horizontalSpeed = Math.hypot(character.velocity.x, character.velocity.z);
+  character.phase += dt * (4 + horizontalSpeed * 2);
+  if (character.kickTime > 0) character.kickTime = Math.max(0, character.kickTime - dt);
 
-    ctx.fillStyle = "#fffef9";
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#173f35";
-    ctx.lineWidth = Math.max(1.5, r * 0.07);
-    ctx.stroke();
+  // Ball gravity, ground bounce and rolling friction.
+  ball.velocity.y -= 9.8 * dt;
+  ball.position.addScaledVector(ball.velocity, dt);
+  if (ball.position.y < BALL_R) {
+    ball.position.y = BALL_R;
+    if (ball.velocity.y < -1.1) ball.velocity.y = -ball.velocity.y * 0.55;
+    else ball.velocity.y = 0;
+  }
+  const onGround = ball.position.y <= BALL_R + 0.03;
+  const drag = Math.exp(-(onGround ? 1.5 : 0.12) * dt);
+  ball.velocity.x *= drag;
+  ball.velocity.z *= drag;
+  if (Math.hypot(ball.velocity.x, ball.velocity.z) < 0.08) {
+    ball.velocity.x = 0;
+    ball.velocity.z = 0;
+  }
 
-    ctx.fillStyle = "#173f35";
-    polygon(0, 0, r * 0.36, 5, -Math.PI / 2);
-    ctx.fill();
-    for (let i = 0; i < 5; i += 1) {
-      const angle = -Math.PI / 2 + (i / 5) * Math.PI * 2;
-      const px = Math.cos(angle) * r * 0.72;
-      const py = Math.sin(angle) * r * 0.72;
-      polygon(px, py, r * 0.17, 5, angle);
-      ctx.fill();
+  const minX = -FIELD_X + BALL_R + 0.2;
+  const maxX = FIELD_X - BALL_R - 0.2;
+  const minZ = -FIELD_Z + BALL_R + 0.2;
+  const maxZ = FIELD_Z - BALL_R - 0.2;
+  if (ball.position.x < minX) {
+    ball.position.x = minX;
+    ball.velocity.x = Math.abs(ball.velocity.x) * 0.72;
+  } else if (ball.position.x > maxX) {
+    ball.position.x = maxX;
+    ball.velocity.x = -Math.abs(ball.velocity.x) * 0.72;
+  }
+  if (ball.position.z < minZ) {
+    ball.position.z = minZ;
+    ball.velocity.z = Math.abs(ball.velocity.z) * 0.72;
+  } else if (ball.position.z > maxZ) {
+    ball.position.z = maxZ;
+    ball.velocity.z = -Math.abs(ball.velocity.z) * 0.72;
+  }
+
+  // Body collision lets the character nudge the ball while running.
+  if (ball.position.y < 1.25) {
+    const dx = ball.position.x - character.position.x;
+    const dz = ball.position.z - character.position.z;
+    const rawDist = Math.hypot(dx, dz);
+    const minDist = CHARACTER_R + BALL_R;
+    if (rawDist < minDist) {
+      const dist = rawDist || 1;
+      const nx = rawDist > 0.001 ? dx / dist : character.facing.x;
+      const nz = rawDist > 0.001 ? dz / dist : character.facing.z;
+      ball.position.x = character.position.x + nx * (minDist + 0.02);
+      ball.position.z = character.position.z + nz * (minDist + 0.02);
+      const relativeSpeed = (character.velocity.x - ball.velocity.x) * nx + (character.velocity.z - ball.velocity.z) * nz;
+      if (relativeSpeed > 0) {
+        ball.velocity.x += nx * relativeSpeed * 0.72;
+        ball.velocity.z += nz * relativeSpeed * 0.72;
+        if (onGround) ball.velocity.y = Math.max(ball.velocity.y, 1.1);
+      }
     }
-    ctx.restore();
   }
 
-  function draw() {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, view.w, view.h);
-    drawField();
-    drawCharacter();
-    drawBall();
+  characterGroup.position.copy(character.position);
+  characterGroup.rotation.y = Math.atan2(character.facing.x, character.facing.z);
+  ballMesh.position.copy(ball.position);
+
+  const moveAmount = Math.min(1, horizontalSpeed / speed);
+  const swing = Math.sin(character.phase) * 0.55 * moveAmount;
+  leftLeg.rotation.x = swing;
+  rightLeg.rotation.x = -swing;
+  leftArm.rotation.x = -swing * 0.65;
+  rightArm.rotation.x = swing * 0.65;
+  if (character.kickTime > 0) {
+    const progress = 1 - character.kickTime / 0.35;
+    rightLeg.rotation.x -= Math.sin(progress * Math.PI) * 1.15;
   }
 
-  function loop(time) {
-    const dt = previousTime ? Math.min((time - previousTime) / 1000, 0.033) : 0;
-    previousTime = time;
-    update(dt);
-    draw();
-    requestAnimationFrame(loop);
+  const ballSpeed = Math.hypot(ball.velocity.x, ball.velocity.z);
+  if (ballSpeed > 0.05) {
+    rollAxis.set(ball.velocity.z, 0, -ball.velocity.x).normalize();
+    ballMesh.rotateOnWorldAxis(rollAxis, (ballSpeed * dt) / BALL_R);
   }
 
-  const movementKeys = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space"]);
-  window.addEventListener("keydown", (event) => {
-    const isButton = event.target && event.target.tagName === "BUTTON";
-    if (movementKeys.has(event.code) && !(event.code === "Space" && isButton)) event.preventDefault();
-    keys.add(event.code);
-    if (event.code === "Space" && !event.repeat && !isButton) kick();
-    if (event.code === "KeyR" && !event.repeat) reset();
-  });
-  window.addEventListener("keyup", (event) => keys.delete(event.code));
-  window.addEventListener("blur", () => keys.clear());
+  cameraTarget.lerp(new THREE.Vector3(character.position.x * 0.10, 0.7, character.position.z * 0.10), 1 - Math.exp(-3 * dt));
+  camera.lookAt(cameraTarget);
 
-  document.querySelectorAll("[data-direction]").forEach((button) => {
-    const direction = button.dataset.direction;
-    const start = (event) => {
-      event.preventDefault();
-      touchDirections.add(direction);
-      button.classList.add("active");
-      if (button.setPointerCapture) button.setPointerCapture(event.pointerId);
-    };
-    const end = () => {
-      touchDirections.delete(direction);
-      button.classList.remove("active");
-    };
-    button.addEventListener("pointerdown", start);
-    button.addEventListener("pointerup", end);
-    button.addEventListener("pointercancel", end);
-    button.addEventListener("lostpointercapture", end);
-  });
+  if (statusTime > 0) {
+    statusTime -= dt;
+    if (statusTime <= 0) status.textContent = "A punt per jugar en 3D";
+  }
+}
 
-  document.getElementById("kickButton").addEventListener("click", kick);
-  document.getElementById("touchKickButton").addEventListener("click", kick);
-  document.getElementById("resetButton").addEventListener("click", reset);
-  canvas.addEventListener("click", () => {
-    canvas.focus();
-    kick();
-  });
-
-  if ("ResizeObserver" in window) new ResizeObserver(resize).observe(frame);
-  window.addEventListener("resize", resize);
-  resize();
+function loop(time) {
+  const dt = previousTime ? Math.min((time - previousTime) / 1000, 0.033) : 0;
+  previousTime = time;
+  update(dt);
+  renderer.render(scene, camera);
   requestAnimationFrame(loop);
-})();
+}
+
+const movementKeys = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "Space"]);
+window.addEventListener("keydown", (event) => {
+  const isButton = event.target && event.target.tagName === "BUTTON";
+  if (movementKeys.has(event.code) && !(event.code === "Space" && isButton)) event.preventDefault();
+  keys.add(event.code);
+  if (event.code === "Space" && !event.repeat && !isButton) kick();
+  if (event.code === "KeyR" && !event.repeat) reset();
+});
+window.addEventListener("keyup", (event) => keys.delete(event.code));
+window.addEventListener("blur", () => keys.clear());
+
+document.querySelectorAll("[data-direction]").forEach((button) => {
+  const direction = button.dataset.direction;
+  const start = (event) => {
+    event.preventDefault();
+    touchDirections.add(direction);
+    button.classList.add("active");
+    if (button.setPointerCapture) button.setPointerCapture(event.pointerId);
+  };
+  const end = () => {
+    touchDirections.delete(direction);
+    button.classList.remove("active");
+  };
+  button.addEventListener("pointerdown", start);
+  button.addEventListener("pointerup", end);
+  button.addEventListener("pointercancel", end);
+  button.addEventListener("lostpointercapture", end);
+});
+
+document.getElementById("kickButton").addEventListener("click", kick);
+document.getElementById("touchKickButton").addEventListener("click", kick);
+document.getElementById("resetButton").addEventListener("click", reset);
+canvas.addEventListener("click", () => {
+  canvas.focus();
+  kick();
+});
+
+if ("ResizeObserver" in window) new ResizeObserver(resize).observe(frame);
+window.addEventListener("resize", resize);
+resize();
+reset();
+requestAnimationFrame(loop);
