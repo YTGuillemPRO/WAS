@@ -160,6 +160,14 @@ canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--orange); }
   pointer-events: none;
 }
 
+.score-display {
+  margin-left: 3px;
+  padding-left: 9px;
+  border-left: 1px solid rgba(23, 63, 53, .18);
+  font-weight: 850;
+  white-space: nowrap;
+}
+
 .live-dot {
   width: 7px;
   height: 7px;
